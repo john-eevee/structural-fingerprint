@@ -1,0 +1,253 @@
+//! Structural fingerprint acceptance tests.
+
+use fingerprint::fasta::Fasta;
+use fingerprint::hasher::Algorithm;
+use fingerprint::structural::{Aggregation, ChangeKind, Manifest, Mode, raw_digest};
+use std::io::{BufReader, Cursor};
+
+#[allow(clippy::unwrap_used)]
+fn fasta(input: &str, mode: Mode, aggregation: Aggregation) -> Manifest {
+    Fasta::from_bytes(input)
+        .structural(mode, aggregation)
+        .unwrap()
+}
+
+#[test]
+fn fasta_order_wrapping_and_multiplicity() {
+    for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+        let first = ">a detail\nAC\nGT\n>b\nTT\n>a detail\nACGT\n";
+        let second = ">b\r\nTT\r\n>a detail\r\nACGT\r\n>a detail\nACGT";
+        let old = fasta(first, Mode::OrderIndependent, aggregation);
+        let new = fasta(second, Mode::OrderIndependent, aggregation);
+        assert_eq!(old.root_digest, new.root_digest);
+        assert_ne!(
+            old.root_digest,
+            fasta(
+                ">a detail\nACGT\n>b\nTT\n",
+                Mode::OrderIndependent,
+                aggregation
+            )
+            .root_digest
+        );
+        assert_ne!(
+            fasta(first, Mode::Structural, aggregation).root_digest,
+            fasta(second, Mode::Structural, aggregation).root_digest
+        );
+        let changes = old.compare(&new).unwrap();
+        assert!(changes.iter().all(|c| c.kind == ChangeKind::Unchanged));
+        assert!(changes.iter().any(|c| c.reordered));
+        assert_eq!(old.root.children.len(), 3);
+    }
+}
+
+#[test]
+fn duplicate_ids_match_equal_content_before_modified_records() {
+    let old = fasta(
+        ">a\nAA\n>a\nCC\n>a\nGG\n>b\nTT\n",
+        Mode::Structural,
+        Aggregation::Merkle,
+    );
+    let new = fasta(
+        ">a\nCC\n>a\nAT\n>c\nAC\n",
+        Mode::Structural,
+        Aggregation::Merkle,
+    );
+    let mut encoded = Vec::new();
+    old.write(&mut encoded).unwrap();
+    let restored = Manifest::read(encoded.as_slice()).unwrap();
+    assert_eq!(old, restored);
+    let changes = restored.compare(&new).unwrap();
+    let leaf_changes: Vec<_> = changes.iter().filter(|c| c.path.len() == 1).collect();
+    assert_eq!(
+        leaf_changes.iter().map(|c| c.kind).collect::<Vec<_>>(),
+        [
+            ChangeKind::Modified,
+            ChangeKind::Unchanged,
+            ChangeKind::Removed,
+            ChangeKind::Removed,
+            ChangeKind::Added
+        ]
+    );
+    assert_eq!(leaf_changes[1].path[0].old_occurrence, Some(1));
+    assert_eq!(leaf_changes[1].path[0].new_occurrence, Some(0));
+    let mut bad = old.clone();
+    bad.root.children.pop();
+    assert!(bad.compare(&new).is_err());
+    assert!(
+        old.compare(&fasta(">a\nAA\n", Mode::Structural, Aggregation::Flat))
+            .is_err()
+    );
+}
+
+#[test]
+fn fasta_streaming_boundaries_and_errors() {
+    let input = format!(
+        ">abc some description\r\n{}\n>two\nTT",
+        "ACTG".repeat(200_000)
+    );
+    for algorithm in [Algorithm::Blake3, Algorithm::SHA512] {
+        let expected = Fasta::from_bytes(&input)
+            .with_algorithm(algorithm)
+            .structural(Mode::Structural, Aggregation::Flat)
+            .unwrap();
+        for capacity in [1, 7, 64, 8192] {
+            let reader = BufReader::with_capacity(capacity, Cursor::new(input.clone()));
+            let actual = Fasta::from_reader(reader)
+                .with_algorithm(algorithm)
+                .structural(Mode::Structural, Aggregation::Flat)
+                .unwrap();
+            assert_eq!(expected, actual);
+        }
+    }
+    for malformed in ["", "ACGT", ">\nAC", ">a\nA C", ">a\nA>G"] {
+        assert!(
+            Fasta::from_bytes(malformed)
+                .structural(Mode::Structural, Aggregation::Flat)
+                .is_err()
+        );
+    }
+    assert!(
+        Fasta::from_bytes([0x1f, 0x8b, 0, 0])
+            .structural(Mode::Structural, Aggregation::Flat)
+            .is_err()
+    );
+}
+
+#[test]
+fn raw_digest_is_byte_identity() {
+    let bytes = b">a\nAA\n";
+    assert_eq!(
+        raw_digest(bytes.as_slice(), Algorithm::Blake3).unwrap(),
+        blake3::hash(bytes).as_bytes()
+    );
+    assert_ne!(
+        raw_digest(bytes.as_slice(), Algorithm::Blake3).unwrap(),
+        fasta(">a\nAA\n", Mode::Structural, Aggregation::Flat).root_digest
+    );
+}
+
+#[test]
+fn structural_encoding_matches_independent_sha512_vector() {
+    use std::fmt::Write as _;
+    let manifest = Fasta::from_bytes(">a\nAA\n")
+        .with_algorithm(Algorithm::SHA512)
+        .structural(Mode::Structural, Aggregation::Flat)
+        .unwrap();
+    let mut hex = String::new();
+    for byte in manifest.root_digest {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    assert_eq!(
+        hex,
+        "9f63f1ab88690a23a7653549ec34601d46a49177d89e10554ac620b30267bdd46a5e5b4143ee2b394e4a731aac65a4792cc734bd64d7dc3f2068d90d5c9b8050"
+    );
+}
+
+#[test]
+fn gzip_structural_manifest_matches_plain_fasta() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let plain = Fasta::from_path(directory.join("ecoli-k12.fasta"))
+        .structural(Mode::Structural, Aggregation::Merkle)
+        .unwrap();
+    let gzip = Fasta::from_path(directory.join("ecoli-k12.fasta.gz"))
+        .structural(Mode::Structural, Aggregation::Merkle)
+        .unwrap();
+    assert_eq!(plain, gzip);
+}
+
+#[test]
+fn fasta_sequence_multiset_ignores_renaming_and_reordering() {
+    let original = ">read_1 original description\nAC\nGT\n>read_2\nTTAA\n>read_3\nACGT\n";
+    let renamed =
+        ">different_2\r\nTTAA\r\n>different_3 other description\r\nACGT\r\n>different_1\nACGT";
+    for algorithm in [Algorithm::Blake3, Algorithm::SHA512] {
+        for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+            let old = Fasta::from_bytes(original)
+                .with_algorithm(algorithm)
+                .structural(Mode::SequenceMultiset, aggregation)
+                .unwrap();
+            let new = Fasta::from_reader(BufReader::with_capacity(1, Cursor::new(renamed)))
+                .with_algorithm(algorithm)
+                .structural(Mode::SequenceMultiset, aggregation)
+                .unwrap();
+            assert_eq!(old.root_digest, new.root_digest);
+            assert_eq!(old.root.children[0].identity, "read_1");
+            assert_eq!(new.root.children[0].identity, "different_2");
+            let mut persisted = Vec::new();
+            old.write(&mut persisted).unwrap();
+            let restored = Manifest::read(persisted.as_slice()).unwrap();
+            let changes = restored.compare(&new).unwrap();
+            assert_eq!(changes.len(), 4);
+            assert!(
+                changes
+                    .iter()
+                    .all(|change| change.kind == ChangeKind::Unchanged)
+            );
+            assert!(changes.iter().any(|change| change.reordered));
+            assert_eq!(changes[1].path[0].identity, changes[3].path[0].identity);
+            assert_eq!(changes[1].path[0].old_occurrence, Some(0));
+            assert_eq!(changes[3].path[0].old_occurrence, Some(1));
+            let name_sensitive = Fasta::from_bytes(original)
+                .with_algorithm(algorithm)
+                .structural(Mode::OrderIndependent, aggregation)
+                .unwrap();
+            let renamed_sensitive = Fasta::from_bytes(renamed)
+                .with_algorithm(algorithm)
+                .structural(Mode::OrderIndependent, aggregation)
+                .unwrap();
+            assert_ne!(name_sensitive.root_digest, renamed_sensitive.root_digest);
+            assert!(old.compare(&name_sensitive).is_err());
+        }
+    }
+}
+
+#[test]
+fn fasta_sequence_multiset_detects_multiplicity_content_and_record_boundaries() {
+    for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+        let digest = |input: &str| fasta(input, Mode::SequenceMultiset, aggregation);
+        let old = digest(">a\nAA\n>a\nAA\n>b\nCC\n");
+        let lost_duplicate = digest(">x\nAA\n>y\nCC\n");
+        let replacement = digest(">x\nAA\n>y\nCC\n>z\nGG\n");
+        assert_ne!(old.root_digest, lost_duplicate.root_digest);
+        assert_ne!(old.root_digest, replacement.root_digest);
+        let lost = old.compare(&lost_duplicate).unwrap();
+        assert_eq!(
+            lost.iter()
+                .filter(|change| change.kind == ChangeKind::Removed)
+                .count(),
+            1
+        );
+        let changed = old.compare(&replacement).unwrap();
+        assert_eq!(
+            changed
+                .iter()
+                .filter(|change| change.kind == ChangeKind::Removed)
+                .count(),
+            1
+        );
+        assert_eq!(
+            changed
+                .iter()
+                .filter(|change| change.kind == ChangeKind::Added)
+                .count(),
+            1
+        );
+        assert_ne!(
+            digest(">a\nA\n>b\nACC\n").root_digest,
+            digest(">a\nAA\n>b\nCC\n").root_digest
+        );
+        assert_ne!(
+            digest(">a\nAA\n").root_digest,
+            digest(">a\naa\n").root_digest
+        );
+        assert_ne!(
+            digest(">a\nAC\n").root_digest,
+            digest(">a\nGT\n").root_digest
+        );
+        assert!(
+            Fasta::from_bytes(">\nAA\n")
+                .structural(Mode::SequenceMultiset, aggregation)
+                .is_err()
+        );
+    }
+}

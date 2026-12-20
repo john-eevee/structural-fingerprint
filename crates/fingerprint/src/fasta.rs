@@ -157,6 +157,37 @@ impl Fasta {
         }
     }
 
+    /// Produce a structural manifest using the selected algorithm.
+    ///
+    /// [`crate::structural::Mode::SequenceMultiset`] compares exact sequences
+    /// independent of header names and record order, retaining multiplicity.
+    ///
+    /// # Errors
+    /// Returns errors for invalid FASTA, read failures, or legacy normalization flags.
+    pub fn structural(
+        self,
+        mode: crate::structural::Mode,
+        aggregation: crate::structural::Aggregation,
+    ) -> Result<crate::structural::Manifest, FastaError> {
+        if !self.flags.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "legacy digest flags are unsupported for structural fingerprints",
+            )
+            .into());
+        }
+        let spec = crate::structural::Specification::new(
+            crate::structural::Format::Fasta,
+            self.algorithm,
+            mode,
+            aggregation,
+        );
+        Ok(crate::structural_fasta::parse(
+            self.source.open()?.as_mut(),
+            spec,
+        )?)
+    }
+
     fn digest_stream<H: Hasher>(
         buf: &mut dyn BufRead,
         mut hasher: H,
