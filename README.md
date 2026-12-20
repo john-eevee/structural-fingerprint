@@ -20,6 +20,8 @@ explain a difference months later, when I've forgotten what I changed?"
 - [Goals](docs/goals.md) — the problem, core aims and scope.
 - [Design](docs/design.md) — the adopted Phase 1 design, identity and digests,
   modes, verification, fork, proposals and exploratory research.
+- [Structural fingerprints](docs/structural-fingerprints.md) — format-aware
+  digests, comparison, manifests and benchmarks.
 - [Development](docs/development.md) — setup, tasks, hooks, lint and dependency
   policy.
 
