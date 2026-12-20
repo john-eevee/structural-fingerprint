@@ -2,6 +2,7 @@
 
 use fingerprint::fasta::Fasta;
 use fingerprint::hasher::Algorithm;
+use fingerprint::json::Json;
 use fingerprint::structural::{Aggregation, ChangeKind, Manifest, Mode, raw_digest};
 use std::io::{BufReader, Cursor};
 
@@ -114,6 +115,42 @@ fn fasta_streaming_boundaries_and_errors() {
 }
 
 #[test]
+fn json_hierarchy_order_and_types() {
+    for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+        let digest = |input: &str| Json::from_bytes(input).structural(aggregation).unwrap();
+        let old = digest(r#"{"experiment":{"seed":1,"name":"test"},"samples":[1,2]}"#);
+        let same = digest(r#"{"samples":[1.0,2],"experiment":{"name":"test","seed":1e0}}"#);
+        assert_eq!(old.root_digest, same.root_digest);
+        let new = digest(r#"{"experiment":{"seed":2,"name":"test"},"samples":[2,1,3]}"#);
+        assert_ne!(old.root_digest, new.root_digest);
+        let changes = old.compare(&new).unwrap();
+        assert!(changes.iter().any(|c| {
+            c.kind == ChangeKind::Modified
+                && c.path
+                    .iter()
+                    .map(|p| p.identity.as_str())
+                    .eq(["experiment", "seed"])
+        }));
+        assert!(changes.iter().any(|c| {
+            c.kind == ChangeKind::Added
+                && c.path
+                    .iter()
+                    .map(|p| p.identity.as_str())
+                    .eq(["samples", "2"])
+        }));
+        assert_ne!(digest("1").root_digest, digest("\"1\"").root_digest);
+        assert_ne!(digest("[]").root_digest, digest("{}").root_digest);
+    }
+    for malformed in [r#"{"a":1,"\u0061":2}"#, "[1,]", "true false", ""] {
+        assert!(
+            Json::from_bytes(malformed)
+                .structural(Aggregation::Flat)
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn raw_digest_is_byte_identity() {
     let bytes = b">a\nAA\n";
     assert_eq!(
@@ -153,6 +190,110 @@ fn gzip_structural_manifest_matches_plain_fasta() {
         .structural(Mode::Structural, Aggregation::Merkle)
         .unwrap();
     assert_eq!(plain, gzip);
+}
+
+#[test]
+fn json_disk_index_is_identical_to_memory_across_spill_boundaries() {
+    let input = r#"{"z":[1,{"a":true,"b":null},[],["",{}]],"a":{"z":2,"a":1},"\u0000":"zero","é":"unicode"}"#;
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let path = directory.path().join("input.json");
+    std::fs::write(&path, input).unwrap();
+    for algorithm in [Algorithm::Blake3, Algorithm::SHA512] {
+        for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+            let expected = Json::from_bytes(input)
+                .with_algorithm(algorithm)
+                .structural(aggregation)
+                .unwrap();
+            for threshold in [0, 1, 3, 7, 15, usize::MAX] {
+                let indexed = Json::from_path(&path)
+                    .with_algorithm(algorithm)
+                    .with_disk_index_threshold(threshold)
+                    .structural_indexed(aggregation)
+                    .unwrap();
+                assert_eq!(indexed.is_disk_backed(), threshold < 15);
+                assert_eq!(indexed.root_digest(), expected.root_digest);
+                let mut manifest = Vec::new();
+                indexed.write(&mut manifest).unwrap();
+                assert_eq!(Manifest::read(manifest.as_slice()).unwrap(), expected);
+                assert_eq!(indexed.into_manifest().unwrap(), expected);
+            }
+            let eager = Json::from_path(&path)
+                .with_algorithm(algorithm)
+                .with_disk_index_threshold(0)
+                .structural(aggregation)
+                .unwrap();
+            assert_eq!(eager, expected);
+            let digest = Json::from_path(&path)
+                .with_algorithm(algorithm)
+                .with_disk_index_threshold(0)
+                .structural_digest(aggregation)
+                .unwrap();
+            assert_eq!(digest, expected.root_digest);
+        }
+    }
+}
+
+#[test]
+fn json_index_threshold_only_applies_to_paths_including_gzip() {
+    use std::io::Write as _;
+    let input = b"[0,1,2]";
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let path = directory.path().join("compressed.json");
+    let mut gzip = flate2::write::GzEncoder::new(
+        std::fs::File::create(&path).unwrap(),
+        flate2::Compression::default(),
+    );
+    gzip.write_all(input).unwrap();
+    gzip.finish().unwrap();
+    let small = Json::from_path(&path)
+        .with_disk_index_threshold(4)
+        .structural_indexed(Aggregation::Merkle)
+        .unwrap();
+    assert!(!small.is_disk_backed());
+    let large = Json::from_path(&path)
+        .with_disk_index_threshold(3)
+        .structural_indexed(Aggregation::Merkle)
+        .unwrap();
+    assert!(large.is_disk_backed());
+    assert_eq!(small.root_digest(), large.root_digest());
+    let bytes = Json::from_bytes(input)
+        .with_disk_index_threshold(0)
+        .structural_indexed(Aggregation::Merkle)
+        .unwrap();
+    let reader = Json::from_reader(Cursor::new(input))
+        .with_disk_index_threshold(0)
+        .structural_indexed(Aggregation::Merkle)
+        .unwrap();
+    assert!(!bytes.is_disk_backed());
+    assert!(!reader.is_disk_backed());
+    assert_eq!(large.root_digest(), bytes.root_digest());
+    assert_eq!(large.root_digest(), reader.root_digest());
+}
+
+#[test]
+fn json_disk_index_rejects_duplicate_keys_and_malformed_input_after_spill() {
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let path = directory.path().join("invalid.json");
+    for invalid in [
+        r#"{"a":1,"b":[2,3],"\u0061":4}"#,
+        r#"{"a":[1,2,]}"#,
+        "[1,2] null",
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(matches!(
+            Json::from_path(&path)
+                .with_disk_index_threshold(2)
+                .structural_indexed(Aggregation::Merkle),
+            Err(fingerprint::json::JsonError::InvalidStructure(_))
+        ));
+    }
+    std::fs::write(&path, "{\"a\":1}").unwrap();
+    assert!(
+        Json::from_path(&path)
+            .with_disk_index_threshold(0)
+            .structural_indexed(Aggregation::Merkle)
+            .is_ok()
+    );
 }
 
 #[test]

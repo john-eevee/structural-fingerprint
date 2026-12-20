@@ -17,5 +17,8 @@ pub mod json;
 pub mod structural;
 
 mod structural_fasta;
+mod structural_json;
 
 mod merkle_trie;
+
+mod json_index;
