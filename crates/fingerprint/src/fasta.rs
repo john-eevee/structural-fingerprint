@@ -1,7 +1,7 @@
-use std::{error::Error, fmt, io, io::BufRead, path::Path};
-use bitflags::bitflags;
 use crate::files::Source;
 use crate::hasher::{Algorithm, Blake3Hasher, DigestData, Hasher, Sha512Hasher};
+use bitflags::bitflags;
+use std::{error::Error, fmt, io, io::BufRead, path::Path};
 
 bitflags! {
     /// Normalisation applied to a stream before it is hashed.
@@ -203,7 +203,6 @@ impl Fasta {
             buf.consume(n);
         }
     }
-
 }
 
 #[cfg(test)]
@@ -211,7 +210,7 @@ mod tests {
     use sha2::{Digest, Sha512};
 
     use crate::{
-        fasta::{Fasta, DigestFlags},
+        fasta::{DigestFlags, Fasta},
         hasher::{Algorithm, DigestData},
     };
 

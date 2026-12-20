@@ -1,8 +1,8 @@
+use flate2::read::MultiGzDecoder;
 use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, Cursor, Read};
 use std::path::PathBuf;
-use flate2::read::MultiGzDecoder;
 
 /// A source of the file
 pub(crate) enum Source {
@@ -16,7 +16,6 @@ pub(crate) enum Source {
 
 /// Gzip magic bytes (`1f 8b`).
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
-
 
 impl Source {
     pub fn open(self) -> io::Result<Box<dyn BufRead>> {
@@ -50,5 +49,4 @@ impl Source {
             Ok(Box::new(BufReader::new(replay)))
         }
     }
-
 }

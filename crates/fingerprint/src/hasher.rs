@@ -66,11 +66,10 @@ pub enum Algorithm {
     Blake3,
 }
 
-
 #[cfg(test)]
 mod tests {
-    use sha2::{Digest, Sha512};
     use crate::hasher::{Blake3Hasher, Hasher, Sha512Hasher};
+    use sha2::{Digest, Sha512};
 
     fn hex(bytes: &[u8]) -> String {
         use std::fmt::Write as _;
