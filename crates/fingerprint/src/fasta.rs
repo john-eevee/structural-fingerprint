@@ -1,17 +1,55 @@
-use std::{
-    fs::File,
-    io::{self, BufRead, BufReader, Cursor, Read},
-    path::{Path, PathBuf},
-};
+use std::{error::Error, fmt, io, io::BufRead, path::Path};
+use bitflags::bitflags;
+use crate::files::Source;
+use crate::hasher::{Algorithm, Blake3Hasher, DigestData, Hasher, Sha512Hasher};
 
-use flate2::read::MultiGzDecoder;
+bitflags! {
+    /// Normalisation applied to a stream before it is hashed.
+    ///
+    /// Every flag changes the byte stream that reaches the hasher, so two
+    /// files that differ only in a normalised feature produce the same
+    /// digest. The empty set hashes the raw bytes unchanged, which is the
+    /// default.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct DigestFlags: u8 {
+        /// Fold ASCII letters to lowercase before hashing.
+        const IGNORE_CASE = 1 << 0;
+        /// Drop every `\n` and `\r` byte before hashing.
+        const IGNORE_NEWLINES = 1 << 1;
+        /// Skip FASTA header lines: a line starting with `>` is omitted
+        /// together with its line ending.
+        const IGNORE_HEADERS = 1 << 2;
+    }
+}
 
-use crate::digest::{
-    Algorithm, Blake3Hasher, DigestData, DigestError, DigestFlags, Sha512Hasher, digest_stream,
-};
+/// Errors produced while digesting FASTA input.
+#[derive(Debug)]
+pub enum FastaError {
+    /// Failed to read the input.
+    IOError(io::Error),
+}
 
-/// Gzip magic bytes (`1f 8b`).
-const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+impl fmt::Display for FastaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::IOError(err) => write!(f, "failed to read input: {err}"),
+        }
+    }
+}
+
+impl Error for FastaError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::IOError(err) => Some(err),
+        }
+    }
+}
+
+impl From<io::Error> for FastaError {
+    fn from(err: io::Error) -> Self {
+        Self::IOError(err)
+    }
+}
 
 /// A FASTA input together with the options used to digest it.
 ///
@@ -32,24 +70,19 @@ const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 /// # Examples
 ///
 /// ```
-/// use fingerprint::{Algorithm, DigestFlags, fasta::Fasta};
+/// use fingerprint::fasta::{DigestFlags, Fasta};
+/// use fingerprint::hasher::Algorithm;
 ///
 /// let digest = Fasta::from_bytes(">seq1\nACGT\n")
 ///     .with_algorithm(Algorithm::Blake3)
 ///     .with_flags(DigestFlags::IGNORE_HEADERS)
 ///     .digest()?;
-/// # Ok::<(), fingerprint::DigestError>(())
+/// # Ok::<(), fingerprint::fasta::FastaError>(())
 /// ```
 pub struct Fasta {
     source: Source,
     algorithm: Algorithm,
     flags: DigestFlags,
-}
-
-enum Source {
-    Path(PathBuf),
-    Reader(Box<dyn BufRead>),
-    Bytes(Vec<u8>),
 }
 
 impl Fasta {
@@ -109,52 +142,68 @@ impl Fasta {
     ///
     /// # Errors
     ///
-    /// Returns [`DigestError::IOError`] if the file cannot be opened, if the
+    /// Returns [`FastaError::IOError`] if the file cannot be opened, if the
     /// input cannot be read, or if a gzip stream is malformed.
-    pub fn digest(self) -> Result<DigestData, DigestError> {
+    pub fn digest(self) -> Result<DigestData, FastaError> {
         let Self {
             source,
             algorithm,
             flags,
         } = self;
-        let mut reader = open_source(source)?;
+        let mut reader = source.open()?;
         match algorithm {
-            Algorithm::SHA512 => digest_stream(reader.as_mut(), Sha512Hasher::new(), flags),
-            Algorithm::Blake3 => digest_stream(reader.as_mut(), Blake3Hasher::new(), flags),
+            Algorithm::SHA512 => Self::digest_stream(reader.as_mut(), Sha512Hasher::new(), flags),
+            Algorithm::Blake3 => Self::digest_stream(reader.as_mut(), Blake3Hasher::new(), flags),
         }
     }
-}
 
-fn open_source(source: Source) -> Result<Box<dyn BufRead>, DigestError> {
-    match source {
-        Source::Path(path) => {
-            let file = File::open(path).map_err(DigestError::IOError)?;
-            decoded(file)
-        }
-        Source::Reader(reader) => decoded(reader),
-        Source::Bytes(bytes) => decoded(Cursor::new(bytes)),
-    }
-}
+    fn digest_stream<H: Hasher>(
+        buf: &mut dyn BufRead,
+        mut hasher: H,
+        flags: DigestFlags,
+    ) -> Result<DigestData, FastaError> {
+        let ignore_headers = flags.contains(DigestFlags::IGNORE_HEADERS);
+        let ignore_newlines = flags.contains(DigestFlags::IGNORE_NEWLINES);
+        let ignore_case = flags.contains(DigestFlags::IGNORE_CASE);
 
-fn decoded(mut reader: impl Read + 'static) -> Result<Box<dyn BufRead>, DigestError> {
-    let mut prefix = [0u8; 2];
-    let mut filled = 0;
-    while filled < prefix.len() {
-        match reader.read(&mut prefix[filled..]) {
-            Ok(0) => break,
-            Ok(read) => filled += read,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => return Err(DigestError::IOError(err)),
+        let mut at_line_start = true;
+        let mut in_header = false;
+        let mut out = Vec::new();
+
+        loop {
+            let chunk = buf.fill_buf().map_err(FastaError::IOError)?;
+            if chunk.is_empty() {
+                return Ok(hasher.finalize());
+            }
+            let n = chunk.len();
+            out.clear();
+            for &byte in chunk {
+                if in_header {
+                    if byte == b'\n' {
+                        in_header = false;
+                        at_line_start = true;
+                    }
+                    continue;
+                }
+                if at_line_start && ignore_headers && byte == b'>' {
+                    in_header = true;
+                    continue;
+                }
+                at_line_start = byte == b'\n';
+                if ignore_newlines && matches!(byte, b'\n' | b'\r') {
+                    continue;
+                }
+                out.push(if ignore_case {
+                    byte.to_ascii_lowercase()
+                } else {
+                    byte
+                });
+            }
+            hasher.update(&out);
+            buf.consume(n);
         }
     }
-    let prefix = prefix[..filled].to_vec();
-    let is_gzip = prefix.starts_with(&GZIP_MAGIC);
-    let replay = Cursor::new(prefix).chain(reader);
-    if is_gzip {
-        Ok(Box::new(BufReader::new(MultiGzDecoder::new(replay))))
-    } else {
-        Ok(Box::new(BufReader::new(replay)))
-    }
+
 }
 
 #[cfg(test)]
@@ -162,8 +211,8 @@ mod tests {
     use sha2::{Digest, Sha512};
 
     use crate::{
-        digest::{Algorithm, DigestData, DigestFlags},
-        fasta::Fasta,
+        fasta::{Fasta, DigestFlags},
+        hasher::{Algorithm, DigestData},
     };
 
     #[test]

@@ -5,9 +5,8 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
 };
-
-use fingerprint::{Algorithm, DigestError, DigestFlags, fasta::Fasta};
-
+use fingerprint::fasta::{DigestFlags, Fasta, FastaError};
+use fingerprint::hasher::Algorithm;
 const GENOME_FILE: &str = "ecoli-k12.fasta";
 const GENOME_GZ_FILE: &str = "ecoli-k12.fasta.gz";
 const GENOME_BLAKE3: &str = "de3d38975bd6cb61e91e788b70f77538f5eb341f1419723802b0e4f83a2d8641";
@@ -127,11 +126,11 @@ fn flags_apply_to_file_inputs() {
 #[test]
 fn missing_path_is_reported_as_io_error() {
     let result = Fasta::from_path(fixture("does_not_exist.fasta")).digest();
-    assert!(matches!(result, Err(DigestError::IOError(_))));
+    assert!(matches!(result, Err(FastaError::IOError(_))));
 }
 
 #[test]
 fn malformed_gzip_is_reported_as_io_error() {
     let result = Fasta::from_bytes([0x1f, 0x8b, 0x00, 0x00]).digest();
-    assert!(matches!(result, Err(DigestError::IOError(_))));
+    assert!(matches!(result, Err(FastaError::IOError(_))));
 }
