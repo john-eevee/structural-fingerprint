@@ -67,6 +67,11 @@ impl Fasta {
     }
 
     /// Creates a digest input backed by an existing buffered reader.
+    ///
+    /// The `'static` bound means the reader must own its data (or borrow from
+    /// `'static` storage), because [`Fasta`] itself has no lifetime parameter
+    /// and erases the concrete reader type behind a trait object. Use
+    /// [`Fasta::from_bytes`] to digest borrowed in-memory data.
     #[must_use]
     pub fn from_reader(reader: impl BufRead + 'static) -> Self {
         Self {
