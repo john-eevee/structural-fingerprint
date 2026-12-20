@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha512};
 
-/// Digest bytes produced by a [`Hasher`].
+/// Digest bytes produced by a hash function.
 pub type DigestData = Vec<u8>;
 
 /// A streaming hash function.
@@ -58,7 +58,7 @@ impl Hasher for Sha512Hasher {
 }
 
 /// Hashing algorithm selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Algorithm {
     /// SHA-512.
     SHA512,

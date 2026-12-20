@@ -12,3 +12,10 @@ pub mod files;
 pub mod hasher;
 /// JSON digest support.
 pub mod json;
+
+/// Versioned structural fingerprints and comparisons.
+pub mod structural;
+
+mod structural_fasta;
+
+mod merkle_trie;
