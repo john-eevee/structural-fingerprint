@@ -131,4 +131,69 @@ mod tests {
         assert_eq!(inserted, branch(algorithm, 0, &new_left, &right));
         assert_ne!(original, compute(&[(0x00, 1), (0x80, 3), (0xc0, 4)]));
     }
+    // Direct recursive specification from the proof. This deliberately derives
+    // each split from the collection's smallest and largest keys, rather than
+    // using the streaming reducer's adjacent-key stack.
+    fn reference(algorithm: Algorithm, entries: &[Entry]) -> DigestData {
+        let Some(first) = entries.first() else {
+            return framed_hash(algorithm, b"trie-empty", []);
+        };
+        let last = entries.last().unwrap();
+        if first.key == last.key {
+            return framed_hash(
+                algorithm,
+                b"trie-leaf",
+                std::iter::once(first.key.as_slice())
+                    .chain(entries.iter().map(|entry| entry.value.as_slice())),
+            );
+        }
+        let bit = |key: &[u8], index: usize| key[index / 8] & (1 << (7 - index % 8)) != 0;
+        let split = (0..first.key.len() * 8)
+            .find(|&index| bit(&first.key, index) != bit(&last.key, index))
+            .unwrap();
+        let boundary = entries.partition_point(|entry| !bit(&entry.key, split));
+        let left = reference(algorithm, &entries[..boundary]);
+        let right = reference(algorithm, &entries[boundary..]);
+        framed_hash(
+            algorithm,
+            b"trie-branch",
+            [
+                u32::try_from(split).unwrap().to_be_bytes().as_slice(),
+                left.as_slice(),
+                right.as_slice(),
+            ],
+        )
+    }
+
+    #[test]
+    fn streaming_trie_matches_recursive_specification() {
+        // Keys exercise splits within a byte, across byte boundaries, and at
+        // the first and final bit. Enumerate all subsets with three different
+        // bucket multiplicities (absent, single, duplicate, or distinct values).
+        let keys = [0x0000_u16, 0x0001, 0x00ff, 0x0100, 0x8000, 0xffff];
+        for algorithm in [Algorithm::Blake3, Algorithm::SHA512] {
+            for mut states in 0..4_usize.pow(u32::try_from(keys.len()).unwrap()) {
+                let mut entries = Vec::new();
+                for key in keys {
+                    let values: &[u8] = match states % 4 {
+                        0 => &[],
+                        1 => &[1],
+                        2 => &[1, 1],
+                        _ => &[1, 2],
+                    };
+                    states /= 4;
+                    entries.extend(values.iter().map(|&value| Entry {
+                        key: key.to_be_bytes().to_vec(),
+                        value: vec![value],
+                    }));
+                }
+                let expected = reference(algorithm, &entries);
+                let mut trie = Trie::new(algorithm);
+                for entry in entries {
+                    trie.push(entry);
+                }
+                assert_eq!(trie.finish(), expected);
+            }
+        }
+    }
 }
