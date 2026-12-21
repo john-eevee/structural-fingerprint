@@ -1,0 +1,7 @@
+name: stemma-genome
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - curl
+  - coreutils
