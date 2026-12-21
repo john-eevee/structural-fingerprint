@@ -1,22 +1,51 @@
-use crate::structural::{Kind, Manifest, Mode, Node, Specification, StreamHash, container, leaf};
+use crate::hasher::Algorithm;
+use crate::index_pipeline::Pipeline;
+use crate::structural::{Kind, Mode, Node, Specification, StreamHash, leaf};
+use crate::structural_index::{Index, Parent};
 use std::io::{self, BufRead};
 
 struct Record {
     header: Vec<u8>,
     sequence: StreamHash,
+    buffer: Option<Vec<u8>>,
+    parallel: bool,
 }
 
+const PARALLEL_CHUNK: usize = 1024 * 1024;
+
 impl Record {
-    fn new(spec: Specification) -> Self {
+    fn new(spec: Specification, parallel: bool) -> Self {
         let mut sequence = StreamHash::new(spec.algorithm);
         sequence.update(b"stemma-structural-v2\0fasta-sequence\0");
         Self {
             header: Vec::new(),
             sequence,
+            buffer: (spec.algorithm == Algorithm::Blake3).then(Vec::new),
+            parallel,
         }
     }
 
-    fn finish(self, spec: Specification) -> io::Result<Node> {
+    fn update(&mut self, mut bytes: &[u8]) {
+        let Some(buffer) = &mut self.buffer else {
+            self.sequence.update(bytes);
+            return;
+        };
+        while !bytes.is_empty() {
+            let count = bytes.len().min(PARALLEL_CHUNK - buffer.len());
+            buffer.extend_from_slice(&bytes[..count]);
+            bytes = &bytes[count..];
+            if buffer.len() == PARALLEL_CHUNK {
+                if self.parallel {
+                    self.sequence.update_parallel(buffer);
+                } else {
+                    self.sequence.update(buffer);
+                }
+                buffer.clear();
+            }
+        }
+    }
+
+    fn finish(mut self, spec: Specification) -> io::Result<Node> {
         let header =
             std::str::from_utf8(&self.header).map_err(|_| invalid("FASTA header is not UTF-8"))?;
         let id = header
@@ -28,6 +57,9 @@ impl Record {
             .any(|byte| byte.is_ascii_control() && byte != b'\t')
         {
             return Err(invalid("invalid control character in FASTA header"));
+        }
+        if let Some(buffer) = self.buffer {
+            self.sequence.update(&buffer);
         }
         let digest = self.sequence.finish();
         let mut node = if spec.mode == Mode::SequenceMultiset {
@@ -44,8 +76,29 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-pub(crate) fn parse(reader: &mut dyn BufRead, spec: Specification) -> io::Result<Manifest> {
-    let mut records = Vec::new();
+pub(crate) fn parse(
+    reader: &mut dyn BufRead,
+    spec: Specification,
+    threshold: Option<usize>,
+    parallel: bool,
+    workers: usize,
+) -> io::Result<Index> {
+    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let root = pipeline.open(
+        None,
+        0,
+        Node {
+            identity: String::new(),
+            kind: Kind::Fasta,
+            digest: Vec::new(),
+            children: Vec::new(),
+        },
+    )?;
+    let parent = Parent {
+        id: root,
+        kind: Kind::Fasta,
+    };
+    let mut ordinal = 0;
     let mut record: Option<Record> = None;
     let mut at_start = true;
     let mut header = false;
@@ -62,9 +115,10 @@ pub(crate) fn parse(reader: &mut dyn BufRead, spec: Specification) -> io::Result
         for mut part in chunk.split_inclusive(|&byte| byte == b'\n') {
             if at_start && part.first() == Some(&b'>') {
                 if let Some(previous) = record.take() {
-                    records.push(previous.finish(spec)?);
+                    pipeline.push(parent, ordinal, previous.finish(spec)?)?;
+                    ordinal += 1;
                 }
-                record = Some(Record::new(spec));
+                record = Some(Record::new(spec, parallel));
                 header = true;
                 part = &part[1..];
             }
@@ -86,7 +140,7 @@ pub(crate) fn parse(reader: &mut dyn BufRead, spec: Specification) -> io::Result
                         }) {
                             return Err(invalid("invalid FASTA sequence character"));
                         }
-                        current.sequence.update(segment);
+                        current.update(segment);
                     }
                 }
             } else if part.iter().any(|&byte| byte != b'\r') {
@@ -100,10 +154,12 @@ pub(crate) fn parse(reader: &mut dyn BufRead, spec: Specification) -> io::Result
         reader.consume(length);
     }
     if let Some(last) = record {
-        records.push(last.finish(spec)?);
+        pipeline.push(parent, ordinal, last.finish(spec)?)?;
+        ordinal += 1;
     }
-    if records.is_empty() {
+    if ordinal == 0 {
         return Err(invalid("FASTA contains no records"));
     }
-    Ok(Manifest::new(spec, container(spec, Kind::Fasta, records)))
+    pipeline.close(root, Kind::Fasta, None, 0, "")?;
+    pipeline.finish()
 }

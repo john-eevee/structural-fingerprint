@@ -6,6 +6,8 @@ pub use digest::DigestError;
 
 /// FASTA format operations
 pub mod fasta;
+/// FASTQ format operations.
+pub mod fastq;
 /// Files support library.
 pub mod files;
 /// Hasher support library.
@@ -17,8 +19,11 @@ pub mod json;
 pub mod structural;
 
 mod structural_fasta;
+mod structural_fastq;
 mod structural_json;
 
 mod merkle_trie;
 
-mod json_index;
+mod structural_index;
+
+mod index_pipeline;

@@ -1,6 +1,7 @@
 //! Versioned structural digests and artifact comparison.
 
 use crate::hasher::{Algorithm, Blake3Hasher, DigestData, Hasher, Sha512Hasher};
+pub use crate::structural_index::{DEFAULT_DISK_INDEX_THRESHOLD, IndexedManifest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read};
@@ -15,6 +16,8 @@ pub enum Format {
     Fasta,
     /// JSON values.
     Json,
+    /// FASTQ sequence and quality records.
+    Fastq,
 }
 
 /// Equivalence and ordering policy for structural fingerprints.
@@ -22,17 +25,24 @@ pub enum Format {
 pub enum Mode {
     /// Preserve format-defined ordering.
     Structural,
-    /// Ignore FASTA record ordering. Supported only for FASTA.
+    /// Ignore FASTA or FASTQ record ordering.
     OrderIndependent,
     /// Compare exact sequence multisets, ignoring headers and record order.
     /// Supported only for FASTA.
     SequenceMultiset,
+    /// Compare exact FASTQ sequence/quality pairs, ignoring headers and record order.
+    ReadMultiset,
 }
 
 /// Aggregation algorithm for child digests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Aggregation {
-    /// Hash the framed list of child digests.
+    /// Hash the framed list of child entry digests without a Merkle trie.
+    ///
+    /// Flat is still a structural fingerprint. It includes domain tags,
+    /// identities and child digests, and the artifact root commits to the
+    /// specification. It does not match `sha512sum` on the original file.
+    /// Use [`raw_digest`] with [`Algorithm::SHA512`] for that comparison.
     Flat,
     /// Aggregate children in a deterministic, identity-keyed Merkle trie.
     Merkle,
@@ -66,9 +76,13 @@ impl Specification {
         }
     }
 
-    fn validate(self) -> io::Result<()> {
-        if self.version != VERSION || (self.format == Format::Json && self.mode != Mode::Structural)
-        {
+    pub(crate) fn validate(self) -> io::Result<()> {
+        let supported = match self.format {
+            Format::Fasta => self.mode != Mode::ReadMultiset,
+            Format::Fastq => self.mode != Mode::SequenceMultiset,
+            Format::Json => self.mode == Mode::Structural,
+        };
+        if self.version != VERSION || !supported {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "unsupported fingerprint specification",
@@ -97,6 +111,16 @@ pub enum Kind {
     Boolean,
     /// JSON null.
     Null,
+    /// FASTQ document.
+    Fastq,
+    /// FASTQ read with its sequence and quality scores.
+    Read,
+    /// FASTQ read header.
+    ReadHeader,
+    /// FASTQ sequence bytes.
+    ReadSequence,
+    /// FASTQ encoded quality bytes.
+    ReadQuality,
 }
 
 impl Kind {
@@ -110,11 +134,31 @@ impl Kind {
             Self::Number => b"number",
             Self::Boolean => b"boolean",
             Self::Null => b"null",
+            Self::Fastq => b"fastq",
+            Self::Read => b"fastq-read",
+            Self::ReadHeader => b"fastq-header",
+            Self::ReadSequence => b"fastq-sequence",
+            Self::ReadQuality => b"fastq-quality",
         }
     }
 
-    fn container(self) -> bool {
-        matches!(self, Self::Fasta | Self::Object | Self::Array)
+    pub(crate) fn container(self) -> bool {
+        matches!(
+            self,
+            Self::Fasta | Self::Fastq | Self::Read | Self::Object | Self::Array
+        )
+    }
+
+    pub(crate) fn unique_child_identities(self) -> bool {
+        self == Self::Object
+    }
+
+    pub(crate) fn canonical_child_order(self) -> bool {
+        self == Self::Object
+    }
+
+    fn record_collection(self) -> bool {
+        matches!(self, Self::Fasta | Self::Fastq)
     }
 }
 
@@ -226,7 +270,7 @@ pub enum ChangeKind {
 /// A path component. Occurrences disambiguate repeated record or sequence identities.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathComponent {
-    /// Identity within the parent (hexadecimal record digest in sequence multiset mode).
+    /// Identity within the parent (hexadecimal record digest in content multiset modes).
     pub identity: String,
     /// Zero-based occurrence in the old artifact, if present.
     pub old_occurrence: Option<usize>,
@@ -263,6 +307,12 @@ impl StreamHash {
             Self::Sha512(h) => h.update(bytes),
         }
     }
+    pub(crate) fn update_parallel(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Blake3(h) => h.update_parallel(bytes),
+            Self::Sha512(h) => h.update(bytes),
+        }
+    }
     pub(crate) fn finish(self) -> DigestData {
         match self {
             Self::Blake3(h) => h.finalize(),
@@ -272,6 +322,10 @@ impl StreamHash {
 }
 
 /// Hash exact bytes, including any compression envelope.
+///
+/// With [`Algorithm::SHA512`], this matches `sha512sum` on the same bytes.
+/// Structural fingerprints, including [`Aggregation::Flat`], use framed
+/// node and artifact hashes and therefore have a different encoding.
 ///
 /// # Errors
 /// Returns input read errors.
@@ -340,7 +394,7 @@ pub(crate) fn container(spec: Specification, kind: Kind, children: Vec<Node>) ->
 }
 
 pub(crate) fn unordered(spec: Specification, kind: Kind) -> bool {
-    kind == Kind::Object || (kind == Kind::Fasta && spec.mode != Mode::Structural)
+    kind == Kind::Object || (kind.record_collection() && spec.mode != Mode::Structural)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -368,14 +422,22 @@ pub(crate) fn entry(
     Entry { key, value }
 }
 
+pub(crate) fn child_entry(
+    spec: Specification,
+    parent_kind: Kind,
+    index: usize,
+    node: &Node,
+) -> Entry {
+    let position =
+        (parent_kind.record_collection() && spec.mode == Mode::Structural).then_some(index);
+    entry(spec, position, identity_key(spec.mode, node), &node.digest)
+}
+
 fn container_digest(spec: Specification, kind: Kind, children: &[Node]) -> DigestData {
     let mut entries: Vec<_> = children
         .iter()
         .enumerate()
-        .map(|(index, node)| {
-            let position = (kind == Kind::Fasta && spec.mode == Mode::Structural).then_some(index);
-            entry(spec, position, identity_key(spec.mode, node), &node.digest)
-        })
+        .map(|(index, node)| child_entry(spec, kind, index, node))
         .collect();
     sort_entries(spec, kind, &mut entries);
     let mut aggregate = Aggregate::new(spec);
@@ -447,11 +509,13 @@ pub(crate) fn fingerprint_root(spec: Specification, root: &Node) -> DigestData {
     let format = match spec.format {
         Format::Fasta => b"fasta".as_slice(),
         Format::Json => b"json",
+        Format::Fastq => b"fastq",
     };
     let mode = match spec.mode {
         Mode::Structural => b"structural".as_slice(),
         Mode::OrderIndependent => b"order-independent",
         Mode::SequenceMultiset => b"sequence-multiset",
+        Mode::ReadMultiset => b"read-multiset",
     };
     let aggregation = match spec.aggregation {
         Aggregation::Flat => b"flat".as_slice(),
@@ -485,14 +549,24 @@ fn validate_node(spec: Specification, node: &Node, parent: Option<Kind>) -> bool
         (Format::Fasta, Some(Kind::Fasta)) => {
             node.kind == Kind::Record && !node.identity.is_empty()
         }
-        (Format::Fasta, _) => false,
-        (Format::Json, _) => !matches!(node.kind, Kind::Fasta | Kind::Record),
+        (Format::Fastq, None) => node.kind == Kind::Fastq,
+        (Format::Fastq, Some(Kind::Fastq)) => node.kind == Kind::Read && !node.identity.is_empty(),
+        (Format::Fastq, Some(Kind::Read)) => matches!(
+            node.kind,
+            Kind::ReadHeader | Kind::ReadSequence | Kind::ReadQuality
+        ),
+        (Format::Fasta | Format::Fastq, _) => false,
+        (Format::Json, _) => matches!(
+            node.kind,
+            Kind::Object | Kind::Array | Kind::String | Kind::Number | Kind::Boolean | Kind::Null
+        ),
     };
     valid_kind
         && node.digest.len() == length
         && if node.kind.container() {
-            (node.kind != Kind::Fasta || !node.children.is_empty())
-                && (node.kind != Kind::Object
+            (!node.kind.record_collection() || !node.children.is_empty())
+                && (node.kind != Kind::Read || valid_read_children(spec.mode, &node.children))
+                && (!node.kind.canonical_child_order()
                     || node
                         .children
                         .windows(2)
@@ -513,8 +587,33 @@ fn validate_node(spec: Specification, node: &Node, parent: Option<Kind>) -> bool
         }
 }
 
+fn valid_read_children(mode: Mode, children: &[Node]) -> bool {
+    let expected = match mode {
+        Mode::ReadMultiset => &[
+            (Kind::ReadSequence, "sequence"),
+            (Kind::ReadQuality, "quality"),
+        ][..],
+        _ => &[
+            (Kind::ReadHeader, "header"),
+            (Kind::ReadSequence, "sequence"),
+            (Kind::ReadQuality, "quality"),
+        ],
+    };
+    children
+        .iter()
+        .map(|child| (child.kind, child.identity.as_str()))
+        .eq(expected.iter().copied())
+}
+
+fn content_identity(mode: Mode, kind: Kind) -> bool {
+    matches!(
+        (mode, kind),
+        (Mode::SequenceMultiset, Kind::Record) | (Mode::ReadMultiset, Kind::Read)
+    )
+}
+
 fn identity_key(mode: Mode, node: &Node) -> &[u8] {
-    if mode == Mode::SequenceMultiset && node.kind == Kind::Record {
+    if content_identity(mode, node.kind) {
         &node.digest
     } else {
         node.identity.as_bytes()
@@ -522,7 +621,7 @@ fn identity_key(mode: Mode, node: &Node) -> &[u8] {
 }
 
 fn path_identity(mode: Mode, node: &Node) -> String {
-    if mode == Mode::SequenceMultiset && node.kind == Kind::Record {
+    if content_identity(mode, node.kind) {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut identity = String::with_capacity(node.digest.len() * 2);
         for &byte in &node.digest {
@@ -636,7 +735,7 @@ fn compare_children(
         if let Some(j) = new_index {
             let index = changes.len();
             compare_node(mode, node, &new.children[j], path, changes);
-            changes[index].reordered = old.kind == Kind::Fasta && old_rank != ranks[j];
+            changes[index].reordered = old.kind.record_collection() && old_rank != ranks[j];
             old_rank += 1;
         } else {
             changes.push(Change {

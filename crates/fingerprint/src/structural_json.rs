@@ -1,5 +1,6 @@
-use crate::json_index::{Id, Index};
+use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Node, Specification, leaf};
+use crate::structural_index::{Id, Index, Parent};
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use std::{
     fmt,
@@ -8,9 +9,9 @@ use std::{
 
 struct Seed<'a> {
     spec: Specification,
-    index: &'a mut Index,
+    pipeline: &'a mut Pipeline,
     failure: &'a mut Option<io::Error>,
-    parent: Option<Id>,
+    parent: Option<Parent>,
     ordinal: usize,
     identity: String,
 }
@@ -49,7 +50,14 @@ impl<'de> Visitor<'de> for Seed<'_> {
         let id = self.start(Kind::Array)?;
         let mut ordinal = 0;
         while seq
-            .next_element_seed(self.child(id, ordinal, ordinal.to_string()))?
+            .next_element_seed(self.child(
+                Parent {
+                    id,
+                    kind: Kind::Array,
+                },
+                ordinal,
+                ordinal.to_string(),
+            ))?
             .is_some()
         {
             ordinal += 1;
@@ -60,7 +68,14 @@ impl<'de> Visitor<'de> for Seed<'_> {
         let id = self.start(Kind::Object)?;
         let mut ordinal = 0;
         while let Some(key) = map.next_key::<String>()? {
-            map.next_value_seed(self.child(id, ordinal, key))?;
+            map.next_value_seed(self.child(
+                Parent {
+                    id,
+                    kind: Kind::Object,
+                },
+                ordinal,
+                key,
+            ))?;
             ordinal += 1;
         }
         self.finish(id, Kind::Object)
@@ -76,10 +91,10 @@ fn index_error<E: de::Error>(failure: &mut Option<io::Error>, err: io::Error) ->
 }
 
 impl Seed<'_> {
-    fn child(&mut self, parent: Id, ordinal: usize, identity: String) -> Seed<'_> {
+    fn child(&mut self, parent: Parent, ordinal: usize, identity: String) -> Seed<'_> {
         Seed {
             spec: self.spec,
-            index: self.index,
+            pipeline: self.pipeline,
             failure: self.failure,
             parent: Some(parent),
             ordinal,
@@ -89,27 +104,30 @@ impl Seed<'_> {
 
     fn start<E: de::Error>(&mut self, kind: Kind) -> Result<Id, E> {
         let node = Node {
-            identity: String::new(),
+            identity: self.identity.clone(),
             kind,
             digest: Vec::new(),
             children: Vec::new(),
         };
-        self.index
-            .insert(self.parent, self.ordinal, self.identity.clone(), node)
+        self.pipeline
+            .open(self.parent, self.ordinal, node)
             .map_err(|err| index_error(self.failure, err))
     }
 
     fn finish<E: de::Error>(self, id: Id, kind: Kind) -> Result<(), E> {
-        self.index
-            .finish_container(id, kind, self.parent, &self.identity)
+        self.pipeline
+            .close(id, kind, self.parent, self.ordinal, &self.identity)
             .map_err(|err| index_error(self.failure, err))
     }
 
     fn scalar<E: de::Error>(self, kind: Kind, fields: &[&[u8]]) -> Result<(), E> {
-        let node = leaf(self.spec, kind, fields);
-        self.index
-            .insert(self.parent, self.ordinal, self.identity, node)
-            .map_err(|err| index_error(self.failure, err))?;
+        let mut node = leaf(self.spec, kind, fields);
+        node.identity = self.identity;
+        let result = match self.parent {
+            Some(parent) => self.pipeline.push(parent, self.ordinal, node),
+            None => self.pipeline.open(None, self.ordinal, node).map(|_| ()),
+        };
+        result.map_err(|err| index_error(self.failure, err))?;
         Ok(())
     }
 
@@ -123,13 +141,14 @@ pub(crate) fn parse(
     reader: impl Read,
     spec: Specification,
     threshold: Option<usize>,
+    workers: usize,
 ) -> Result<Index, serde_json::Error> {
     let mut deserializer = serde_json::Deserializer::from_reader(reader);
-    let mut index = Index::new(spec, threshold);
+    let mut pipeline = Pipeline::new(spec, threshold, workers);
     let mut failure = None;
     let result = Seed {
         spec,
-        index: &mut index,
+        pipeline: &mut pipeline,
         failure: &mut failure,
         parent: None,
         ordinal: 0,
@@ -141,6 +160,5 @@ pub(crate) fn parse(
     }
     result?;
     deserializer.end()?;
-    index.commit().map_err(serde_json::Error::io)?;
-    Ok(index)
+    pipeline.finish().map_err(serde_json::Error::io)
 }
