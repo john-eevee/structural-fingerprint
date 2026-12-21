@@ -22,6 +22,9 @@ explain a difference months later, when I've forgotten what I changed?"
   modes, verification, fork, proposals and exploratory research.
 - [Structural fingerprints](docs/structural-fingerprints.md) — format-aware
   digests, comparison, manifests and benchmarks.
+- [Fingerprint correctness proof](docs/fingerprint-proof.md) and
+  [Lean verification](proofs/README.md) — equivalence, Merkle trie correctness,
+  storage and execution invariance.
 - [Development](docs/development.md) — setup, tasks, hooks, lint and dependency
   policy.
 
