@@ -42,6 +42,195 @@ fn fasta_order_wrapping_and_multiplicity() {
 }
 
 #[test]
+fn fasta_disk_index_matches_memory_across_modes_and_thresholds() {
+    use std::io::Write as _;
+    let input = ">a description\r\nAC\r\nGT\r\n>b\nTT\n>a description\nACGT";
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let path = directory.path().join("input.fasta.gz");
+    let mut gzip = flate2::write::GzEncoder::new(
+        std::fs::File::create(&path).unwrap(),
+        flate2::Compression::default(),
+    );
+    gzip.write_all(input.as_bytes()).unwrap();
+    gzip.finish().unwrap();
+    for algorithm in [Algorithm::Blake3, Algorithm::SHA512] {
+        for mode in [
+            Mode::Structural,
+            Mode::OrderIndependent,
+            Mode::SequenceMultiset,
+        ] {
+            for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+                let expected = Fasta::from_bytes(input)
+                    .with_algorithm(algorithm)
+                    .structural(mode, aggregation)
+                    .unwrap();
+                for threshold in [0, 1, 2, 3, 4, usize::MAX] {
+                    let indexed = Fasta::from_path(&path)
+                        .with_algorithm(algorithm)
+                        .with_disk_index_threshold(threshold)
+                        .structural_indexed(mode, aggregation)
+                        .unwrap();
+                    assert_eq!(indexed.is_disk_backed(), threshold < 4);
+                    assert_eq!(indexed.root_digest(), expected.root_digest);
+                    let mut output = Vec::new();
+                    indexed.write(&mut output).unwrap();
+                    assert_eq!(Manifest::read(output.as_slice()).unwrap(), expected);
+                    assert_eq!(indexed.into_manifest().unwrap(), expected);
+                }
+                assert_eq!(
+                    Fasta::from_path(&path)
+                        .with_algorithm(algorithm)
+                        .with_disk_index_threshold(0)
+                        .structural_digest(mode, aggregation)
+                        .unwrap(),
+                    expected.root_digest
+                );
+            }
+        }
+    }
+    assert!(
+        !Fasta::from_bytes(input)
+            .with_disk_index_threshold(0)
+            .structural_indexed(Mode::Structural, Aggregation::Flat)
+            .unwrap()
+            .is_disk_backed()
+    );
+    assert!(
+        !Fasta::from_reader(Cursor::new(input))
+            .with_disk_index_threshold(0)
+            .structural_indexed(Mode::Structural, Aggregation::Flat)
+            .unwrap()
+            .is_disk_backed()
+    );
+}
+
+#[test]
+fn fasta_disk_index_rejects_invalid_input_after_spill() {
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let path = directory.path().join("invalid.fasta");
+    std::fs::write(&path, ">a\nAC\n>b\nTT\n>bad\nA C\n").unwrap();
+    assert!(
+        Fasta::from_path(path)
+            .with_disk_index_threshold(1)
+            .structural_digest(Mode::Structural, Aggregation::Merkle)
+            .is_err()
+    );
+    assert!(
+        Fasta::from_bytes(">a\nAC\n")
+            .with_flags(fingerprint::fasta::DigestFlags::IGNORE_CASE)
+            .structural_digest(Mode::Structural, Aggregation::Flat)
+            .is_err()
+    );
+    assert!(
+        Fasta::from_bytes(">a\nAC\n")
+            .structural_digest(Mode::ReadMultiset, Aggregation::Flat)
+            .is_err()
+    );
+}
+
+#[test]
+fn parallel_fasta_hashing_preserves_fingerprints() {
+    let input = format!(">long\n{}\n>short\nACGT\n", "ACGT".repeat(600_001));
+    for algorithm in [Algorithm::Blake3, Algorithm::SHA512] {
+        for mode in [
+            Mode::Structural,
+            Mode::OrderIndependent,
+            Mode::SequenceMultiset,
+        ] {
+            for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+                let digest = |parallel| {
+                    Fasta::from_bytes(&input)
+                        .with_algorithm(algorithm)
+                        .with_parallel_hashing(parallel)
+                        .structural_digest(mode, aggregation)
+                        .unwrap()
+                };
+                assert_eq!(digest(false), digest(true));
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_batches_preserve_order_and_errors_across_formats() {
+    use fingerprint::fastq::Fastq;
+    use std::fmt::Write as _;
+    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let fasta_path = directory.path().join("input.fasta");
+    let fastq_path = directory.path().join("input.fastq");
+    let json_path = directory.path().join("input.json");
+    let mut genome_text = String::new();
+    let mut reads_text = String::new();
+    for i in 0..700 {
+        writeln!(genome_text, ">id{}\nACGT", i % 19).unwrap();
+        writeln!(reads_text, "@id{}\nACGT\n+\nIIII", i % 19).unwrap();
+    }
+    let json = format!(
+        "{{\"values\":[{}],\"tail\":{{\"a\":1}}}}",
+        (0..700)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    std::fs::write(&fasta_path, &genome_text).unwrap();
+    std::fs::write(&fastq_path, &reads_text).unwrap();
+    std::fs::write(&json_path, &json).unwrap();
+    for aggregation in [Aggregation::Flat, Aggregation::Merkle] {
+        for workers in [0, 2, 4] {
+            let genome_index = Fasta::from_path(&fasta_path)
+                .with_workers(workers)
+                .with_disk_index_threshold(0)
+                .structural_indexed(Mode::Structural, aggregation)
+                .unwrap();
+            assert!(genome_index.is_disk_backed());
+            assert_eq!(
+                genome_index.into_manifest().unwrap(),
+                Fasta::from_bytes(&genome_text)
+                    .structural(Mode::Structural, aggregation)
+                    .unwrap()
+            );
+            let reads_index = Fastq::from_path(&fastq_path)
+                .with_workers(workers)
+                .with_disk_index_threshold(0)
+                .structural_indexed(Mode::ReadMultiset, aggregation)
+                .unwrap();
+            assert!(reads_index.is_disk_backed());
+            assert_eq!(
+                reads_index.into_manifest().unwrap(),
+                Fastq::from_bytes(&reads_text)
+                    .structural(Mode::ReadMultiset, aggregation)
+                    .unwrap()
+            );
+            let json_index = Json::from_path(&json_path)
+                .with_workers(workers)
+                .with_disk_index_threshold(0)
+                .structural_indexed(aggregation)
+                .unwrap();
+            assert!(json_index.is_disk_backed());
+            assert_eq!(
+                json_index.into_manifest().unwrap(),
+                Json::from_bytes(&json).structural(aggregation).unwrap()
+            );
+        }
+    }
+    let duplicate = format!(
+        "{{{},\"k0\":1}}",
+        (0..300)
+            .map(|i| format!("\"k{i}\":{i}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    std::fs::write(&json_path, duplicate).unwrap();
+    assert!(
+        Json::from_path(json_path)
+            .with_workers(4)
+            .with_disk_index_threshold(0)
+            .structural_digest(Aggregation::Merkle)
+            .is_err()
+    );
+}
+
+#[test]
 fn duplicate_ids_match_equal_content_before_modified_records() {
     let old = fasta(
         ">a\nAA\n>a\nCC\n>a\nGG\n>b\nTT\n",
