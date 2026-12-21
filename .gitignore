@@ -14,3 +14,8 @@
 
 # IDE noise.
 .idea/
+
+# Downloaded reference genomes and benchmark outputs.
+/data/
+
+/.tools/
