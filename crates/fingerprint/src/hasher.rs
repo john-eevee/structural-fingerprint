@@ -23,6 +23,10 @@ impl Blake3Hasher {
     pub(crate) fn new() -> Self {
         Self(blake3::Hasher::new())
     }
+
+    pub(crate) fn update_parallel(&mut self, data: &[u8]) {
+        self.0.update_rayon(data);
+    }
 }
 
 impl Hasher for Blake3Hasher {

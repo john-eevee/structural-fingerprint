@@ -1,5 +1,9 @@
 use crate::files::Source;
 use crate::hasher::{Algorithm, Blake3Hasher, DigestData, Hasher, Sha512Hasher};
+use crate::structural::{
+    Aggregation, DEFAULT_DISK_INDEX_THRESHOLD, Format, IndexedManifest, Manifest, Mode,
+    Specification,
+};
 use bitflags::bitflags;
 use std::{error::Error, fmt, io, io::BufRead, path::Path};
 
@@ -83,6 +87,9 @@ pub struct Fasta {
     source: Source,
     algorithm: Algorithm,
     flags: DigestFlags,
+    disk_index_threshold: usize,
+    parallel_hashing: bool,
+    workers: usize,
 }
 
 impl Fasta {
@@ -96,6 +103,9 @@ impl Fasta {
             source: Source::Path(path.as_ref().to_path_buf()),
             algorithm: Algorithm::Blake3,
             flags: DigestFlags::empty(),
+            disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
+            parallel_hashing: false,
+            workers: 0,
         }
     }
 
@@ -111,6 +121,9 @@ impl Fasta {
             source: Source::Reader(Box::new(reader)),
             algorithm: Algorithm::Blake3,
             flags: DigestFlags::empty(),
+            disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
+            parallel_hashing: false,
+            workers: 0,
         }
     }
 
@@ -121,6 +134,9 @@ impl Fasta {
             source: Source::Bytes(bytes.as_ref().to_vec()),
             algorithm: Algorithm::Blake3,
             flags: DigestFlags::empty(),
+            disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
+            parallel_hashing: false,
+            workers: 0,
         }
     }
 
@@ -138,6 +154,32 @@ impl Fasta {
         self
     }
 
+    /// Set the structural node threshold for path inputs before spilling to disk.
+    /// Zero forces disk indexing; `usize::MAX` keeps the index in memory.
+    #[must_use]
+    pub fn with_disk_index_threshold(mut self, nodes: usize) -> Self {
+        self.disk_index_threshold = nodes;
+        self
+    }
+
+    /// Enable parallel BLAKE3 sequence hashing for structural fingerprints.
+    ///
+    /// Uses Rayon's global thread pool and buffers up to 1 MiB per record.
+    /// SHA-512 and legacy byte digests remain serial. Fingerprints are unchanged.
+    #[must_use]
+    pub fn with_parallel_hashing(mut self, enabled: bool) -> Self {
+        self.parallel_hashing = enabled;
+        self
+    }
+
+    /// Set the number of workers for structural batch hashing.
+    /// Zero or one uses the calling thread.
+    #[must_use]
+    pub fn with_workers(mut self, workers: usize) -> Self {
+        self.workers = workers;
+        self
+    }
+
     /// Digests the input with the chosen algorithm and normalisation flags.
     ///
     /// # Errors
@@ -149,6 +191,7 @@ impl Fasta {
             source,
             algorithm,
             flags,
+            ..
         } = self;
         let mut reader = source.open()?;
         match algorithm {
@@ -164,11 +207,36 @@ impl Fasta {
     ///
     /// # Errors
     /// Returns errors for invalid FASTA, read failures, or legacy normalization flags.
-    pub fn structural(
+    pub fn structural(self, mode: Mode, aggregation: Aggregation) -> Result<Manifest, FastaError> {
+        Ok(self
+            .structural_indexed(mode, aggregation)?
+            .into_manifest()?)
+    }
+
+    /// Generate the structural root using an adaptive index.
+    ///
+    /// # Errors
+    /// Returns errors for invalid FASTA, input or index failures, or legacy flags.
+    pub fn structural_digest(
         self,
-        mode: crate::structural::Mode,
-        aggregation: crate::structural::Aggregation,
-    ) -> Result<crate::structural::Manifest, FastaError> {
+        mode: Mode,
+        aggregation: Aggregation,
+    ) -> Result<DigestData, FastaError> {
+        Ok(self.structural_indexed(mode, aggregation)?.into_digest())
+    }
+
+    /// Produce an index supporting streaming manifest output.
+    ///
+    /// Path inputs spill to a private temporary database at the configured
+    /// threshold. Readers and byte slices always retain the index in memory.
+    ///
+    /// # Errors
+    /// Returns errors for invalid FASTA, input or index failures, or legacy flags.
+    pub fn structural_indexed(
+        self,
+        mode: Mode,
+        aggregation: Aggregation,
+    ) -> Result<IndexedManifest, FastaError> {
         if !self.flags.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -176,16 +244,18 @@ impl Fasta {
             )
             .into());
         }
-        let spec = crate::structural::Specification::new(
-            crate::structural::Format::Fasta,
-            self.algorithm,
-            mode,
-            aggregation,
-        );
+        let spec = Specification::new(Format::Fasta, self.algorithm, mode, aggregation);
+        spec.validate()?;
+        let threshold =
+            matches!(&self.source, Source::Path(_)).then_some(self.disk_index_threshold);
         Ok(crate::structural_fasta::parse(
             self.source.open()?.as_mut(),
             spec,
-        )?)
+            threshold,
+            self.parallel_hashing && self.algorithm == Algorithm::Blake3,
+            self.workers,
+        )?
+        .complete()?)
     }
 
     fn digest_stream<H: Hasher>(

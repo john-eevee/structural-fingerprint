@@ -1,7 +1,7 @@
 use crate::files::Source;
 use crate::hasher::{Algorithm, Blake3Hasher, DigestData, Hasher, Sha512Hasher};
-use crate::json_index::Index;
-use crate::structural::{Aggregation, Format, Manifest, Mode, Specification, fingerprint_root};
+use crate::structural::{Aggregation, Format, Manifest, Mode, Specification};
+pub use crate::structural::{DEFAULT_DISK_INDEX_THRESHOLD, IndexedManifest as IndexedJsonManifest};
 use serde_json::error::Category;
 use std::error::Error;
 use std::fmt;
@@ -80,63 +80,7 @@ pub struct Json {
     source: Source,
     algorithm: Algorithm,
     disk_index_threshold: usize,
-}
-
-/// Default maximum number of in-memory JSON structural nodes before spilling.
-pub const DEFAULT_DISK_INDEX_THRESHOLD: usize = 50_000;
-
-/// A JSON structural manifest whose index may reside on disk.
-///
-/// The backing index is private and temporary. Write a manifest to preserve it.
-pub struct IndexedJsonManifest {
-    index: Index,
-    specification: Specification,
-    root_digest: DigestData,
-}
-
-impl IndexedJsonManifest {
-    /// The fingerprint specification used to generate the index.
-    #[must_use]
-    pub fn specification(&self) -> Specification {
-        self.specification
-    }
-
-    /// The artifact root fingerprint.
-    #[must_use]
-    pub fn root_digest(&self) -> &[u8] {
-        &self.root_digest
-    }
-
-    /// Whether the in-memory node threshold was exceeded and the index spilled to disk.
-    #[must_use]
-    pub fn is_disk_backed(&self) -> bool {
-        self.index.is_disk_backed()
-    }
-
-    /// Materialize the complete digest tree in memory for comparison.
-    ///
-    /// # Errors
-    /// Returns errors reading the backing index.
-    pub fn into_manifest(self) -> io::Result<Manifest> {
-        Ok(Manifest::new(
-            self.specification,
-            self.index.materialize(0)?,
-        ))
-    }
-
-    /// Write the standard JSON manifest without materializing the digest tree.
-    ///
-    /// # Errors
-    /// Returns index read or output write errors.
-    pub fn write(&self, mut writer: impl io::Write) -> io::Result<()> {
-        writer.write_all(b"{\"specification\":")?;
-        serde_json::to_writer(&mut writer, &self.specification)?;
-        writer.write_all(b",\"root_digest\":")?;
-        serde_json::to_writer(&mut writer, &self.root_digest)?;
-        writer.write_all(b",\"root\":")?;
-        self.index.write_node(0, &mut writer)?;
-        writer.write_all(b"}")
-    }
+    workers: usize,
 }
 
 impl Json {
@@ -153,6 +97,7 @@ impl Json {
             source: Source::Path(path.as_ref().to_path_buf()),
             algorithm: Algorithm::Blake3,
             disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
+            workers: 0,
         }
     }
 
@@ -168,6 +113,7 @@ impl Json {
             source: Source::Reader(Box::new(reader)),
             algorithm: Algorithm::Blake3,
             disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
+            workers: 0,
         }
     }
 
@@ -182,6 +128,7 @@ impl Json {
             source: Source::Bytes(bytes.as_ref().to_vec()),
             algorithm: Algorithm::Blake3,
             disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
+            workers: 0,
         }
     }
 
@@ -189,6 +136,14 @@ impl Json {
     #[must_use]
     pub fn with_algorithm(mut self, algorithm: Algorithm) -> Self {
         self.algorithm = algorithm;
+        self
+    }
+
+    /// Set the number of workers for structural batch hashing.
+    /// Zero or one uses the calling thread.
+    #[must_use]
+    pub fn with_workers(mut self, workers: usize) -> Self {
+        self.workers = workers;
         self
     }
 
@@ -242,7 +197,7 @@ impl Json {
     /// # Errors
     /// Returns input, index, or malformed JSON errors.
     pub fn structural_digest(self, aggregation: Aggregation) -> Result<DigestData, JsonError> {
-        Ok(self.structural_indexed(aggregation)?.root_digest)
+        Ok(self.structural_indexed(aggregation)?.into_digest())
     }
 
     /// Produce an adaptive index supporting streaming manifest output.
@@ -260,13 +215,13 @@ impl Json {
         let spec = Specification::new(Format::Json, self.algorithm, Mode::Structural, aggregation);
         let threshold =
             matches!(&self.source, Source::Path(_)).then_some(self.disk_index_threshold);
-        let index = crate::structural_json::parse(self.source.open()?.as_mut(), spec, threshold)?;
-        let root_digest = fingerprint_root(spec, &index.node(0)?);
-        Ok(IndexedJsonManifest {
-            index,
-            specification: spec,
-            root_digest,
-        })
+        Ok(crate::structural_json::parse(
+            self.source.open()?.as_mut(),
+            spec,
+            threshold,
+            self.workers,
+        )?
+        .complete()?)
     }
 
     fn canonicalize<H: Hasher>(
