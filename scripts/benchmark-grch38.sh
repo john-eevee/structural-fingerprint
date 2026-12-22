@@ -8,7 +8,5 @@ if [[ ! -f "$file" ]]; then
     exit 1
 fi
 cargo build --release -p fingerprint --example structural_benchmark
-for aggregation in flat merkle; do
-    echo "GRCh38.p14 FASTA: $aggregation"
-    cargo run --release -p fingerprint --example structural_benchmark -- fasta "$aggregation" "$file"
-done
+echo "GRCh38.p14 FASTA"
+cargo run --release -p fingerprint --example structural_benchmark -- fasta "$file"

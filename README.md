@@ -20,6 +20,8 @@ explain a difference months later, when I've forgotten what I changed?"
 - [Goals](docs/goals.md) — the problem, core aims and scope.
 - [Design](docs/design.md) — the adopted Phase 1 design, identity and digests,
   modes, verification, fork, proposals and exploratory research.
+- [Fingerprint specification](docs/fingerprint-specification.md) — hashing families,
+  all 31 format encodings and compatibility rules.
 - [Structural fingerprints](docs/structural-fingerprints.md) — format-aware
   digests, comparison, manifests and benchmarks.
 - [Fingerprint correctness proof](docs/fingerprint-proof.md) and

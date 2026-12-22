@@ -1,6 +1,6 @@
 # cargo-nextest configuration. Docs: https://nexte.st/docs/configuration/
 #
-# cargo-nextest reads this file from `.config/nextest.toml` in the workspace
+# cargo-nextest reads this file from `.config/nextest.toml` in the repository
 # root. The `default` profile is what `mise run test` uses. The `ci` profile
 # exists because `fail-fast = true` is right for a developer watching one
 # failure, but wrong for CI, which should report everything that is broken in a

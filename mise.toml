@@ -52,16 +52,16 @@ description = "Check formatting without modifying files"
 run = "cargo fmt --all -- --check"
 
 [tasks.clippy]
-description = "Lint the workspace, all targets and features, warnings as errors"
-run = "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings"
+description = "Lint the crate, all targets and features, warnings as errors"
+run = "cargo clippy --locked --all-targets --all-features -- -D warnings"
 
 [tasks.test]
 description = "Run the test suite with Nextest, then the doctests Cargo owns"
 # Nextest does not run doctests, so they are a separate step; without it
 # `mise run test` would silently cover less than `cargo test`.
 run = [
-  "cargo nextest run --locked --workspace --all-features",
-  "cargo test --locked --workspace --all-features --doc",
+  "cargo nextest run --locked --all-features",
+  "cargo test --locked --all-features --doc",
 ]
 
 [tasks.unused]
@@ -102,7 +102,7 @@ description = "Run every validation CI requires"
 depends = ["check", "audit"]
 
 [tasks.bacon]
-description = "Watch the workspace with bacon for continuous feedback"
+description = "Watch the crate with bacon for continuous feedback"
 # bacon owns the terminal: it is a TUI, so it takes stdin/stdout directly and
 # holds an exclusive lock for its whole run.
 interactive = true

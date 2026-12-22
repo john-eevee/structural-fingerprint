@@ -1,4 +1,4 @@
-# Correctness proof for structural fingerprints (version 2)
+# Correctness proof for structural fingerprints
 
 The structural fingerprint commits to the normalized, format-specific content
 of an artifact under a chosen specification. Equivalent inputs produce equal
@@ -7,9 +7,8 @@ content produce equal fingerprints, a collision occurred in the underlying
 hash function during the computation.
 
 This document proves those statements for the construction used by the
-[`fingerprint` crate](../crates/fingerprint), including flat aggregation,
-compressed Merkle tries, duplicate records, disk-backed indexes and the FASTQ
-pipeline. The [format and encoding specification](structural-fingerprints.md)
+[`fingerprint` crate](..), including compressed Merkle
+tries, duplicate records, disk-backed indexes and the FASTQ pipeline. The [format and encoding specification](structural-fingerprints.md)
 defines the accepted input formats. The proof reasoning uses mathematical
 induction and implementation invariants. A corresponding [Lean model](../proofs/Fingerprint.lean)
 machine-checks the core framing, aggregation, streaming-trie and complete FASTA
@@ -22,17 +21,15 @@ implementation obligation.
 
 Let $\mathcal{B}^*$ be the set of finite byte strings. Concatenation is denoted
 by $\Vert$. Let $H: \mathcal{B}^* \to \{0,1\}^b$ be the selected deterministic
-hash function, with $b=256$ for BLAKE3 and $b=512$ for SHA-512 in this library.
+hash function, with $b=256$ for BLAKE3 in this library.
 
 A fingerprint specification is the tuple
 
 $$
-\sigma = (v,f,m,a,h),
+\sigma = (f,m),
 $$
 
-where $v=2$ is the specification version, $f$ is the format, $m$ is the
-comparison mode, $a$ is the aggregation algorithm, and $h$ identifies the hash
-function. We consider supported specifications and inputs that the parser
+where $f$ is the format and $m$ is the comparison mode. We consider supported specifications and inputs that the parser
 accepts successfully. Assume that lengths, positions, and record counts fit
 their integer representations, that input decoding and scalar parsing supply
 the normalized fields defined in Section 1.1, and that memory and database
@@ -106,19 +103,19 @@ proof.
 
 ## 2. Unambiguous hash framing
 
-Let $P$ be the literal byte prefix `stemma-structural-v2\0`, with a NUL rather
-than the two characters `\` and `0`. Let $L(x)$ concatenate an unsigned
-64-bit big-endian byte length and the string $x$:
+Let $P$ be the literal streaming domain prefix `stemma-structural-v2\0`, with a
+NUL rather than the two characters `\` and `0`. Let $L(x)$ concatenate an
+unsigned 64-bit big-endian byte length and the string $x$:
 
 $$
 L(x)=\operatorname{u64be}(|x|)\Vert x.
 $$
 
-The framed hash implemented in [`structural.rs`](../crates/fingerprint/src/structural.rs)
+The framed hash implemented in [`structural.rs`](../src/structural.rs)
 is
 
 $$
-F_t(x_1,\ldots,x_n)=H(P\Vert L(t)\Vert L(x_1)\Vert\cdots\Vert L(x_n)),
+F_t(x_1,\ldots,x_n)=H(L(t)\Vert L(x_1)\Vert\cdots\Vert L(x_n)),
 $$
 
 where $t$ is a domain tag. The empty field list has zero fields, distinct from
@@ -128,8 +125,8 @@ a list containing one empty field.
 only if their tags are equal and their field lists are equal, including list
 length and field boundaries.
 
-**Proof.** Remove the common prefix. Read the next eight bytes as a length,
-then read exactly that many bytes. Repeat until the input ends. Because each
+**Proof.** Read the next eight bytes as a length, then read exactly that many
+bytes. Repeat until the input ends. Because each
 length consumes exactly eight bytes, including for an empty field, this
 recovers the tag and every field uniquely. Therefore the framing is injective
 on tagged field lists. ∎
@@ -209,29 +206,6 @@ read components have fixed, distinct role names. In name-independent record
 modes, $i=d$ for each record or read. This construction binds a child's identity
 to its digest while choosing the appropriate routing scheme.
 
-### 3.2. Flat aggregation
-
-For $n$ child entries, let $E=(e_1,\ldots,e_n)$ in source order for an ordered
-container and in unsigned-byte lexicographic order for an unordered container
-(JSON object or order-independent/content-multiset FASTA or FASTQ root).
-
-$$
-A_{\mathrm{flat}}(E)=F_{\texttt{flat}}(e_1,\ldots,e_n).
-$$
-
-Sorting retains repeated values. The empty collection is $F_{\texttt{flat}}()$.
-
-**Lemma 2 (flat binding).** Equal ordered entry lists, or equal entry multisets
-for an unordered container, produce equal flat aggregates. Under the collision
-assumption, the converse holds.
-
-**Proof.** Sorting is deterministic and maps equal multisets to identical lists
-while preserving multiplicities. For ordered collections no sorting occurs.
-Equal resulting lists give identical hash inputs. In the reverse direction,
-Lemma 1 and the collision assumption recover the complete list from equality
-of aggregate outputs. Equality of the sorted lists implies equality of the
-underlying multisets. ∎
-
 ## 4. Canonical compressed Merkle trie
 
 The Merkle aggregator receives the multiset of pairs $(k,e)$, sorted by $k$
@@ -278,7 +252,7 @@ tries. Both partitions are equal, so their multiset union is equal. ∎
 
 ### 4.1. Equivalence of the streaming trie algorithm
 
-[`merkle_trie.rs`](../crates/fingerprint/src/merkle_trie.rs) computes $T(M)$
+[`merkle_trie.rs`](../src/merkle_trie.rs) computes $T(M)$
 using a streaming stack rather than allocating the full tree. It maintains one
 open leaf bucket and a stack of pending branches, each containing a split bit
 index and a completed left subtree digest.
@@ -344,16 +318,15 @@ $$
 D_t=F_t(\operatorname{u64be}(n), A),
 $$
 
-where $A$ is the flat aggregate or Merkle trie root of its child entries.
+where $A$ is the Merkle trie root of its child entries.
 The final root fingerprint is
 
 $$
-F_\sigma(x)=F_{\texttt{artifact}}(
-\operatorname{u32be}(v), f,m,a,h,D_{\mathrm{root}}(x)).
+F_\sigma(x)=F_{\texttt{artifact}}(f,m,D_{\mathrm{root}}(x)).
 $$
 
-The fields $f,m,a,h$ above denote the literal format, mode, aggregation and
-algorithm tags defined in the [encoding specification](structural-fingerprints.md).
+The fields $f$ and $m$ denote the literal format and mode tags defined in the
+[encoding specification](structural-fingerprints.md).
 
 **Theorem 1 (equivalence and determinism).** For supported $\sigma$ and
 successfully processed artifacts $x,y$,
@@ -375,8 +348,8 @@ digests by induction. Named identities are determined by normalized data;
 content identities are determined by the child digests; indices and component
 names are determined by the container structure. Ordered containers therefore
 have identical entries at the same positions. Unordered containers have equal
-entry multisets including multiplicity. Lemma 2 (flat) or Lemma 3 (Merkle)
-gives equal aggregate digests. The child counts and kind tags are equal, so
+entry multisets including multiplicity. Lemma 3 (Merkle) gives equal aggregate
+digests. The child counts and kind tags are equal, so
 the container digests are equal. The same reasoning applies recursively to the
 root. Since $\sigma$ is fixed, its final framing fields and root digest are
 identical. ∎
@@ -388,13 +361,10 @@ hash computations performed for $x$ and $y$.
 **Proof.** Prove the contrapositive under the collision assumption. Equal
 artifact fingerprints imply equal root digest fields by Lemma 1. At a
 container, equality of the digests implies equal kind tags, counts and
-aggregates. In the flat case, Lemma 2 provides the equal ordered entry lists or
-unordered entry multisets. In the Merkle case, Lemma 3 provides equal
-multisets of key/value pairs.
+aggregates. Lemma 3 provides equal multisets of key/value pairs.
 
 Recover the required matching of child entries as follows.
 
-- For flat ordered aggregation, match by list position.
 - For ordered FASTA or FASTQ trie aggregation, the distinct ordinals
   $0,\ldots,n-1$ generate distinct position keys under the collision
   assumption. Equal pair multisets therefore match equal ordinals.
@@ -430,10 +400,9 @@ arbitrary biological equivalence follows from structural equivalence.
   whenever they change the normalized value at a position.
 - Ordered FASTA and FASTQ swaps change the root whenever they change the list
   of normalized records.
-- Different specifications with the same hash algorithm have distinct artifact
-  framing inputs, so they cannot share a root without a collision. Algorithms
-  with different digest widths also produce different-width outputs. The API
-  compares only equal specifications.
+- Different specifications have distinct artifact framing inputs, so they
+  cannot share a root without a collision. The API compares only equal
+  specifications.
 
 The raw digest is $H(x)$ on the original byte sequence. The same determinism
 and conditional soundness hold for byte equality without normalization. Raw
@@ -448,7 +417,7 @@ parameters. They do not appear in $\sigma$ or its root framing.
 
 ### 6.1. Adaptive index
 
-[`structural_index.rs`](../crates/fingerprint/src/structural_index.rs) stores
+[`structural_index.rs`](../src/structural_index.rs) stores
 nodes with parent, ordinal, identity, kind, digest and optional aggregation
 entry. An unfinished container is assigned its digest only after its children
 are available. The invariant for a successfully constructed index is that
@@ -473,9 +442,9 @@ rehash nodes. Consequently the invariant survives migration, even during
 an unfinished container or a partially inserted subtree.
 
 When finishing a container, in-memory aggregation sorts entry bytes according
-to the policy in Section 3. SQLite scans ordered BLOB columns `(trie_key,
-entry_digest)` for Merkle, `entry_digest` for unordered flat, and `ordinal`
-for ordered flat. SQLite BLOB ordering and Rust byte-vector ordering both
+to the policy in Section 3. SQLite scans the ordered BLOB columns `(trie_key,
+entry_digest)` and both paths feed the same Merkle reducer. SQLite BLOB
+ordering and Rust byte-vector ordering both
 compare fixed-width byte sequences lexicographically. All indexed digest
 fields have fixed width. See SQLite's [sort-order rules](https://www.sqlite.org/datatype3.html#sort_order). Equal entries may have arbitrary relative order but are indistinguishable
 as aggregation inputs, and every occurrence is emitted. The resulting streams
@@ -497,9 +466,9 @@ is not returned as a successful artifact fingerprint.
 
 ### 6.2. Shared bounded batch pipeline
 
-[The pipeline](../crates/fingerprint/src/index_pipeline.rs) accepts completed
-nodes from the FASTA, FASTQ and JSON parsers. Raw sequence and quality hashes
-are computed while reading. The pipeline batches completed siblings, flushing
+[The pipeline](../src/index_pipeline.rs) accepts completed
+nodes from the format adapters. Raw sequence and quality hashes are computed
+while reading. The pipeline batches completed siblings, flushing
 before opening or closing containers. It prepares entry hashes serially or
 with an indexed parallel iterator and inserts the collected results in source
 order. Both memory and SQLite storage expose ordered entry scans to the same
@@ -558,15 +527,14 @@ The proofs describe the construction and its implementation invariants. The
 following tests supply concrete checks of those invariants in addition to
 the reasoning above:
 
-- [`merkle_trie.rs`](../crates/fingerprint/src/merkle_trie.rs) checks subtree
+- [`merkle_trie.rs`](../src/merkle_trie.rs) checks subtree
   stability and duplicate multiplicity, and compares the streaming reduction
   with an independent recursive trie definition over all $4^6$ combinations
-  of six two-byte keys and four bucket states, for both hash algorithms
-  (8,192 cases).
-- [`structural.rs` integration tests](../crates/fingerprint/tests/structural.rs)
+  of six two-byte keys and four bucket states (4,096 cases).
+- [`structural.rs` integration tests](../tests/structural.rs)
   check known encoding vectors, structural equivalence, duplicate counts,
   hierarchical comparison and JSON memory/disk parity.
-- [`fastq_integration.rs`](../crates/fingerprint/tests/fastq_integration.rs)
+- [`fastq_integration.rs`](../tests/fastq_integration.rs)
   checks wrapping, quality pairing, content modes, memory/disk parity, worker
   count independence, source order and malformed-input handling.
 

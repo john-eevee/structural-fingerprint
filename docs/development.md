@@ -4,13 +4,12 @@
 `cargo build` and `cargo test` work without any of the extra tools; only Rust,
 `rustfmt` and Clippy are needed to compile and test the crate.
 
-## Workspace layout
+## Crate layout
 
-The root `Cargo.toml` is a virtual manifest: `members = ["crates/*"]`, with
-shared package metadata and lint levels under `[workspace.package]` and
-`[workspace.lints]`. `crates/stemma` is the only member so far and inherits
-both via `.workspace = true`; new crates go under `crates/` and are picked up
-by the glob. There is no root package, so the tasks operate on the workspace.
+The repository is a single library crate at the root. `Cargo.toml` carries the
+package metadata, lint configuration and dependencies; the library source is
+under `src/`, integration tests under `tests/`, and benchmark examples under
+`examples/`. The tasks operate on this package.
 
 ## Setup
 
@@ -36,8 +35,8 @@ cargo-deny 0.22.3, cargo-audit 0.23.0, cargo-nextest 0.9.152, cargo-machete
 | `setup`      | Validates `hk.pkl` and installs the hooks with `hk install --mise`.      |
 | `fmt`        | Runs `cargo fmt --all`.                                                  |
 | `fmt-check`  | Checks formatting without modifying files.                               |
-| `clippy`     | Clippy over the workspace, all targets and features, with `-D warnings`. |
-| `test`       | Nextest over the workspace, then the doctests Cargo owns.                |
+| `clippy`     | Clippy over the crate, all targets and features, with `-D warnings`. |
+| `test`       | Nextest over the crate, then the doctests Cargo owns.                |
 | `unused`     | `cargo machete --with-metadata`.                                         |
 | `commits`    | `cog check` over the commit history.                                     |
 | `deny`       | `cargo deny --locked check bans licenses sources`.                       |
@@ -70,16 +69,16 @@ advisories` owns RustSec advisories separately so one failure does not hide the
 other. `deny.toml` allows MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception,
 BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, Zlib and MPL-2.0, and denies
 wildcard requirements, unknown registries and unknown Git sources;
-`multiple-versions` is a warning. Because the workspace manifest sets
-`publish = false`, `licenses.private.ignore = true` keeps the repository's own
-unpublished crates out of the licence check.
+`multiple-versions` is a warning. Because the manifest sets `publish = false`,
+`licenses.private.ignore = true` keeps the repository's own unpublished crate
+out of the licence check.
 
 ## Lint policy
 
-Lint levels live in the workspace manifest under `[workspace.lints]` and are
-inherited by each member: `unsafe_code = "forbid"`, `missing_docs = "warn"`,
-Clippy `pedantic = "warn"`, and `unwrap_used`, `expect_used`, `panic`, `todo`,
-`unimplemented` and `unreachable` are denied. A failure is returned as an error
+Lint levels live in `Cargo.toml` under `[lints.rust]` and `[lints.clippy]`:
+`unsafe_code = "forbid"`, `missing_docs = "warn"`, Clippy `pedantic = "warn"`,
+and `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented` and
+`unreachable` are denied. A failure is returned as an error
 rather than aborting the process. `clippy.toml` exempts test code from the
 unwrap, expect and panic restrictions. `bacon.toml` provides `check`, `clippy`,
 `test` and `doc` jobs.

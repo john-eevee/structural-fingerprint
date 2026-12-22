@@ -58,8 +58,7 @@ not change the adopted Phase 1 scope.
 
 ## Status
 
-Design phase. No Stemma functionality is implemented yet; the repository
-currently holds a minimal Rust workspace skeleton (`crates/stemma`) and its
-development tooling. See
+Design phase. The repository currently holds the fingerprint library crate at
+the root and its development tooling. See
 [design](design.md) for the adopted direction and
 [development](development.md) for the tooling.

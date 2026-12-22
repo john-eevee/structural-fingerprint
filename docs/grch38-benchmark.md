@@ -14,8 +14,8 @@ bash scripts/benchmark-grch38.sh
 The downloader checks the file against NCBI's published MD5 checksum and
 reuses a verified local copy on subsequent runs. The benchmark builds the
 Rust example in release mode and reports elapsed structural fingerprinting
-time and record count for flat and Merkle aggregation. Each run includes
-gzip decompression and FASTA parsing. Results depend on hardware and filesystem
+time and record count with Merkle aggregation. Each run includes gzip
+decompression and FASTA parsing. Results depend on hardware and filesystem
 cache state.
 
 Source: [NCBI RefSeq GRCh38.p14](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001405.40/).
@@ -23,8 +23,8 @@ Source: [NCBI RefSeq GRCh38.p14](https://www.ncbi.nlm.nih.gov/datasets/genome/GC
 ## Local measurement
 
 One release-mode run on the development machine produced 705 records in
-11.08 seconds with flat aggregation and 11.09 seconds with Merkle aggregation.
-These are single-run elapsed times, including decompression and parsing.
+11.09 seconds with Merkle aggregation. This is a single-run elapsed time,
+including decompression and parsing.
 
 ## Adaptive index comparison
 
@@ -32,16 +32,14 @@ Using the checksum-verified local GRCh38.p14 gzip archive, release-mode
 order-independent fingerprints produced the following single-run measurements.
 Wall time and peak RSS were collected with Python's `os.wait4`.
 
-| Aggregation | Threshold | Index | Wall time | Peak RSS |
-| --- | ---: | --- | ---: | ---: |
-| Flat | 0 | SQLite | 10.881 s | 5,640 KiB |
-| Merkle | 0 | SQLite | 10.858 s | 5,652 KiB |
-| Flat | 50,000 | Memory | 10.875 s | 5,528 KiB |
-| Merkle | 50,000 | Memory | 10.861 s | 5,476 KiB |
+| Threshold | Index | Wall time | Peak RSS |
+| ---: | --- | ---: | ---: |
+| 0 | SQLite | 10.858 s | 5,652 KiB |
+| 50,000 | Memory | 10.861 s | 5,476 KiB |
 
-For each aggregation the disk and memory root digests matched. The default
-threshold did not spill on this genome. These single runs do not establish
-a meaningful speed difference.
+The disk and memory root digests matched. The default threshold did not spill
+on this genome. These single runs do not establish a meaningful speed
+difference.
 
 ## Structural comparison
 
@@ -56,7 +54,7 @@ comparison, so it does not characterize change detection workloads.
 ```bash
 cargo run --release -p fingerprint --example structural_match_benchmark -- \
   data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz \
-  data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz merkle 0
+  data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz 0
 ```
 
 ## Parallel BLAKE3 experiment
@@ -67,7 +65,7 @@ four Rayon threads. Both produced the same root. Earlier unbatched serial
 runs took about 10.86 s. Parallel runs with 1, 2, 4 and 8 threads ranged
 from 8.93 to 9.13 s. These are single runs per configuration.
 
-Parallel hashing is opt-in through `Fasta::with_parallel_hashing(true)`.
+Parallel hashing is opt-in through `Document::with_parallel_hashing(true)`.
 Set `RAYON_NUM_THREADS` to control the thread pool. The benchmark accepts
 0 or 1 as the final FASTA argument.
 

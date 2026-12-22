@@ -11,18 +11,18 @@ env.CARGO_TERM_COLOR = "always"
 
 # Default job: does it compile? This is the tightest loop, so it is the default.
 [jobs.check]
-command = ["cargo", "check", "--workspace", "--all-targets"]
+command = ["cargo", "check", "--all-targets"]
 need_stdout = false
 
 # Same flags as `mise run clippy`.
 [jobs.clippy]
-command = ["cargo", "clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"]
+command = ["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"]
 need_stdout = false
 
 # Same command as `mise run test`, minus the doctest pass that Cargo owns.
 # `analyzer = "nextest"` makes bacon understand Nextest's output.
 [jobs.test]
-command = ["cargo", "nextest", "run", "--workspace", "--all-features", "--hide-progress-bar", "--failure-output", "final"]
+command = ["cargo", "nextest", "run", "--all-features", "--hide-progress-bar", "--failure-output", "final"]
 need_stdout = true
 analyzer = "nextest"
 
