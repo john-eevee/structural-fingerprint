@@ -1,34 +1,96 @@
-# Stemma
+# structural-fingerprint
 
-**Design phase**
+**A stemma for computational artifacts.** Structural, format-aware BLAKE3
+fingerprints, Merkle manifests and change comparison for experiments and data.
 
-> Every experiment has an ancestry.
+## What it does
 
-Stemma is a computational experiment workbench: a tool for reproducible
-computational experiments, organised around experiment ancestry. Its former
-working title was "Reproducible Computational Experiment Workbench". The name
-comes from a _stemma codicum_, the genealogical tree of manuscripts used in
-textual scholarship to localise differences between versions — an analogue for
-experiment lineage, forks, baseline divergence and execution evidence.
+`structural-fingerprint` turns an artifact into a deterministic structural
+manifest using native, streaming parsers and BLAKE3:
 
-The design is organised around two questions: "Can I tell whether two results
-belong together before I spend hours computing the next one?" and "Can I
-explain a difference months later, when I've forgotten what I changed?"
+- **Format-aware fingerprints** for 31 formats, including FASTA, FASTQ, JSON,
+  CSV/TSV, JSON Lines, TOML, YAML, XML/GraphML, Newick, BED/GFF3/GTF,
+  VCF/BCF, SAM/BAM/CRAM, GenBank/EMBL, Matrix Market, NPY/NPZ,
+  SQLite, TAR/ZIP, HDF5/NetCDF, Arrow and Parquet.
+- **Equivalence modes**: format-defined ordering (`Mode::Structural`), and for
+  record collections, order-independent fingerprints plus content multiset
+  modes (`SequenceMultiset` for FASTA, `ReadMultiset` for FASTQ). JSON ignores
+  object key order and insignificant whitespace while preserving array order.
+- **Merkle manifests**: nested `Manifest` trees carrying a `Specification`,
+  root digest and per-node identities, kinds, digests and children, with
+  compressed binary Merkle tries for container aggregation.
+- **Comparison**: `Manifest::compare` recursively classifies added, removed,
+  modified and unchanged units, disambiguating repeated identities by
+  occurrence and reporting record reordering.
+- **Adaptive indexing**: path-based inputs stay in memory, then spill to a
+  private temporary SQLite index at 50,000 structural nodes by default.
+  `structural_indexed` exposes the index for streaming JSON manifests without
+  materializing the whole tree.
+- **Transparent gzip**: gzip inputs are detected by magic bytes and decoded
+  automatically. `structural::raw_digest` hashes exact bytes, including any
+  compression envelope.
+
+## Quick start
+
+```rust
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{Format, Manifest, Mode};
+
+let before = Document::from_bytes(Format::Fasta, ">a\nACGT\n>b\nTT\n")
+    .with_mode(Mode::OrderIndependent)
+    .structural()?;
+let after = Document::from_bytes(Format::Fasta, ">b\nTG\n>a\nACGT\n")
+    .with_mode(Mode::OrderIndependent)
+    .structural()?;
+
+let mut encoded = Vec::new();
+before.write(&mut encoded)?;
+let restored = Manifest::read(encoded.as_slice())?;
+let changes = restored.compare(&after)?;
+assert!(changes.iter().any(|c| c.reordered));
+
+// Root fingerprint only, with adaptive disk indexing for path inputs.
+let digest = Document::from_path(Format::Fastq, "reads.fastq.gz")
+    .with_mode(Mode::ReadMultiset)
+    .structural_digest()?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Inputs can come from `Document::from_path`, `Document::from_reader` or
+`Document::from_bytes`. Tuning hooks include `with_disk_index_threshold`,
+`with_workers`, FASTA `with_parallel_hashing`, and `with_reference_fasta` for
+CRAM files that need an external reference.
 
 ## Documentation
 
-- [Goals](docs/goals.md) — the problem, core aims and scope.
-- [Design](docs/design.md) — the adopted Phase 1 design, identity and digests,
-  modes, verification, fork, proposals and exploratory research.
-- [Fingerprint specification](docs/fingerprint-specification.md) — hashing families,
-  all 31 format encodings and compatibility rules.
-- [Structural fingerprints](docs/structural-fingerprints.md) — format-aware
-  digests, comparison, manifests and benchmarks.
+- [Structural fingerprints](docs/structural-fingerprints.md) — API guide,
+  format equivalence rules, adaptive indexing, storage and benchmarks.
+- [Fingerprint specification](docs/fingerprint-specification.md) — hashing
+  families, all 31 format encodings and compatibility rules.
 - [Fingerprint correctness proof](docs/fingerprint-proof.md) and
   [Lean verification](proofs/README.md) — equivalence, Merkle trie correctness,
   storage and execution invariance.
-- [Development](docs/development.md) — setup, tasks, hooks, lint and dependency
-  policy.
+- [GRCh38 benchmark](docs/grch38-benchmark.md) — genome-scale FASTA
+  measurement.
+
+## Development
+
+`mise` pins the toolchain and exposes the checks; plain `cargo build` and
+`cargo test` work with Rust alone.
+
+```sh
+mise install
+mise run setup   # validate hk.pkl and install Git hooks
+mise run check   # fmt-check, clippy, test, unused dependencies
+mise run ci      # check plus cargo-deny and cargo-audit
+```
+
+Benchmark examples live in `examples/`:
+
+```sh
+cargo build --release --example structural_benchmark
+target/release/examples/structural_benchmark fasta tests/data/ecoli-k12.fasta
+```
 
 ## Licence
 
