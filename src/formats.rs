@@ -14,8 +14,8 @@ use std::path::Path;
 /// An input in any supported format.
 ///
 /// ```
-/// use fingerprint::formats::Document;
-/// use fingerprint::structural::{Format, Mode};
+/// use structural_fingerprint::formats::Document;
+/// use structural_fingerprint::structural::{Format, Mode};
 ///
 /// let digest = Document::from_bytes(Format::Fasta, b">a\nACGT\n")
 ///     .with_mode(Mode::SequenceMultiset)

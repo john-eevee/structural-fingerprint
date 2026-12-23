@@ -1,9 +1,11 @@
 //! Structural fingerprint acceptance tests.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::{ChangeKind, Format, IndexedManifest, Manifest, Mode, raw_digest};
 use std::io::{BufReader, Cursor, Write};
 use std::path::{Path, PathBuf};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{
+    ChangeKind, Format, IndexedManifest, Manifest, Mode, raw_digest,
+};
 
 const FASTA_MODES: [Mode; 3] = [
     Mode::Structural,

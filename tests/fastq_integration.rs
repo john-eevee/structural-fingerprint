@@ -1,8 +1,8 @@
 //! Structural FASTQ acceptance tests.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::{ChangeKind, Format, Manifest, Mode};
 use std::io::{BufReader, Cursor, Write};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{ChangeKind, Format, Manifest, Mode};
 
 #[test]
 fn wrapping_and_optional_separator_title_are_equivalent() {

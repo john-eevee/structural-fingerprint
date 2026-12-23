@@ -1,12 +1,12 @@
 //! Integration tests for the FASTA digest API.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::{Format, raw_digest};
 use std::{
     fmt::Write as _,
     io::Cursor,
     path::{Path, PathBuf},
 };
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{Format, raw_digest};
 
 const GENOME_FILE: &str = "ecoli-k12.fasta";
 const GENOME_GZ_FILE: &str = "ecoli-k12.fasta.gz";

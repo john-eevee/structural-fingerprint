@@ -546,40 +546,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
-name = "fingerprint"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-ipc",
- "arrow-schema",
- "blake3",
- "csv",
- "flate2",
- "gb-io",
- "hdf5-reader",
- "netcdf-reader",
- "noodles-bam",
- "noodles-bcf",
- "noodles-cram",
- "noodles-fasta",
- "noodles-sam",
- "noodles-vcf",
- "npyz",
- "parquet",
- "quick-xml",
- "rayon",
- "rusqlite",
- "serde",
- "serde_json",
- "serde_json_canonicalizer",
- "tar",
- "tempfile",
- "toml",
- "yaml-rust2",
- "zip",
-]
-
-[[package]]
 name = "flatbuffers"
 version = "25.12.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1685,6 +1651,40 @@ dependencies = [
  "libc",
  "psm",
  "windows-sys",
+]
+
+[[package]]
+name = "structural-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-ipc",
+ "arrow-schema",
+ "blake3",
+ "csv",
+ "flate2",
+ "gb-io",
+ "hdf5-reader",
+ "netcdf-reader",
+ "noodles-bam",
+ "noodles-bcf",
+ "noodles-cram",
+ "noodles-fasta",
+ "noodles-sam",
+ "noodles-vcf",
+ "npyz",
+ "parquet",
+ "quick-xml",
+ "rayon",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "tar",
+ "tempfile",
+ "toml",
+ "yaml-rust2",
+ "zip",
 ]
 
 [[package]]

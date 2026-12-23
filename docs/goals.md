@@ -58,7 +58,7 @@ not change the adopted Phase 1 scope.
 
 ## Status
 
-Design phase. The repository currently holds the fingerprint library crate at
-the root and its development tooling. See
+Design phase. The repository currently holds the structural-fingerprint library
+crate at the root and its development tooling. See
 [design](design.md) for the adopted direction and
 [development](development.md) for the tooling.

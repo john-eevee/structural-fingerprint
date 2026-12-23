@@ -1,8 +1,8 @@
 //! Read FASTA, FASTQ or JSON input and measure structural fingerprint generation.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::{DEFAULT_DISK_INDEX_THRESHOLD, Format, Mode};
 use std::{io, time::Instant};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{DEFAULT_DISK_INDEX_THRESHOLD, Format, Mode};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();

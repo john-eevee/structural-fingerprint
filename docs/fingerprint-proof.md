@@ -7,7 +7,7 @@ content produce equal fingerprints, a collision occurred in the underlying
 hash function during the computation.
 
 This document proves those statements for the construction used by the
-[`fingerprint` crate](..), including compressed Merkle
+[`structural-fingerprint` crate](..), including compressed Merkle
 tries, duplicate records, disk-backed indexes and the FASTQ pipeline. The [format and encoding specification](structural-fingerprints.md)
 defines the accepted input formats. The proof reasoning uses mathematical
 induction and implementation invariants. A corresponding [Lean model](../proofs/Fingerprint.lean)

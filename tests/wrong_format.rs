@@ -1,8 +1,8 @@
 //! Behavior when input bytes do not match the declared format.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::Format;
 use std::io;
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::Format;
 
 fn fingerprint(format: Format, bytes: &[u8]) -> io::Result<Vec<u8>> {
     Document::from_bytes(format, bytes)

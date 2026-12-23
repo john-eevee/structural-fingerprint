@@ -52,7 +52,7 @@ was 21.725 s and peak RSS was 5,596 KiB. This measures an identical-input
 comparison, so it does not characterize change detection workloads.
 
 ```bash
-cargo run --release -p fingerprint --example structural_match_benchmark -- \
+cargo run --release -p structural-fingerprint --example structural_match_benchmark -- \
   data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz \
   data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz 0
 ```
@@ -70,13 +70,13 @@ Set `RAYON_NUM_THREADS` to control the thread pool. The benchmark accepts
 0 or 1 as the final FASTA argument.
 
 ```bash
-RAYON_NUM_THREADS=4 cargo run --release -p fingerprint --example structural_benchmark -- \
+RAYON_NUM_THREADS=4 cargo run --release -p structural-fingerprint --example structural_benchmark -- \
   fasta merkle data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz 0 1
 ```
 
 To force disk indexing:
 
 ```bash
-cargo run --release -p fingerprint --example structural_benchmark -- \
+cargo run --release -p structural-fingerprint --example structural_benchmark -- \
   fasta merkle data/grch38/GCF_000001405.40_GRCh38.p14_genomic.fna.gz 0
 ```

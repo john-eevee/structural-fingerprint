@@ -7,6 +7,6 @@ if [[ ! -f "$file" ]]; then
     echo "Missing $file; run scripts/download-grch38.sh in the Conda environment first." >&2
     exit 1
 fi
-cargo build --release -p fingerprint --example structural_benchmark
+cargo build --release -p structural-fingerprint --example structural_benchmark
 echo "GRCh38.p14 FASTA"
-cargo run --release -p fingerprint --example structural_benchmark -- fasta "$file"
+cargo run --release -p structural-fingerprint --example structural_benchmark -- fasta "$file"

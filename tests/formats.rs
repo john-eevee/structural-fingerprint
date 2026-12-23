@@ -1,7 +1,7 @@
 //! Integration tests for format adapters.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::{ChangeKind, Format, Manifest};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{ChangeKind, Format, Manifest};
 
 #[allow(clippy::unwrap_used)]
 fn digest(format: Format, input: &[u8]) -> Vec<u8> {

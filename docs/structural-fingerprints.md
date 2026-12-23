@@ -1,6 +1,6 @@
 # Structural fingerprints
 
-The `fingerprint` crate exposes structural manifests for 31 formats,
+The `structural-fingerprint` crate exposes structural manifests for 31 formats,
 including FASTA, FASTQ and JSON. Use `Document::structural`, `structural_indexed`
 or `structural_digest` using BLAKE3 and a compressed Merkle trie; select a supported
 equivalence mode with `with_mode`.
@@ -12,8 +12,8 @@ hashing-family and format contracts, and the [correctness proof](fingerprint-pro
 covers the construction, collision assumptions and execution invariants.
 
 ```rust
-use fingerprint::formats::Document;
-use fingerprint::structural::{Format, Manifest, Mode};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{Format, Manifest, Mode};
 
 let before = Document::from_bytes(Format::Fasta, ">a\nACGT\n>b\nTT\n")
     .with_mode(Mode::OrderIndependent)
@@ -59,8 +59,8 @@ IDs remain visible in the manifest as informational labels. The sequence
 multiset fingerprint does not authenticate those labels.
 
 ```rust
-use fingerprint::formats::Document;
-use fingerprint::structural::{Format, Mode};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{Format, Mode};
 
 let first = Document::from_bytes(Format::Fasta, ">read1\nACGT\n>read2\nTTAA\n>read3\nACGT\n")
     .with_mode(Mode::SequenceMultiset)
@@ -107,8 +107,8 @@ identifiers remain visible as informational labels. `SequenceMultiset` is
 specific to FASTA.
 
 ```rust
-use fingerprint::formats::Document;
-use fingerprint::structural::{Format, Mode};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{Format, Mode};
 
 let first = Document::from_bytes(Format::Fastq, "@read1\nAC\n+\nII\n@read2\nTT\n+\n!!\n")
     .with_mode(Mode::ReadMultiset)
@@ -236,8 +236,8 @@ disk indexing and `usize::MAX` disables migration. Readers and byte slices
 always use memory, even when the threshold is set to zero.
 
 ```rust
-use fingerprint::formats::Document;
-use fingerprint::structural::{Format, Mode};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{Format, Mode};
 
 let indexed = Document::from_path(Format::Fastq, "reads.fastq.gz")
     .with_disk_index_threshold(50_000)
@@ -390,7 +390,7 @@ was used and the root digest. The optional final FASTQ argument selects the
 number of hash workers.
 
 ```sh
-cargo build --release -p fingerprint --example structural_benchmark
+cargo build --release -p structural-fingerprint --example structural_benchmark
 target/release/examples/structural_benchmark fasta tests/data/ecoli-k12.fasta
 target/release/examples/structural_benchmark json experiment.json 50000
 target/release/examples/structural_benchmark fastq reads.fastq.gz 50000 0
@@ -406,8 +406,8 @@ indexing always stays in memory. Use a process resource usage tool for peak RSS.
 hashing, comparison and indexing APIs for all 31 formats.
 
 ```rust
-use fingerprint::formats::Document;
-use fingerprint::structural::Format;
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::Format;
 
 let manifest = Document::from_bytes(Format::Csv, b"name,value\nx,1\n")
     .structural()?;

@@ -1,8 +1,8 @@
 //! Measure FASTA manifest generation and structural comparison separately.
 
-use fingerprint::formats::Document;
-use fingerprint::structural::{ChangeKind, Format, Mode};
 use std::{error::Error, time::Instant};
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::{ChangeKind, Format, Mode};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
