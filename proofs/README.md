@@ -1,7 +1,7 @@
 # Lean verification of structural fingerprints
 
 [`Fingerprint.lean`](Fingerprint.lean) is a machine-checked mathematical model
-of version 2 of the [fingerprint specification](../docs/structural-fingerprints.md).
+of version 2 of the [fingerprint specification](../docs/fingerprint-specification.md).
 It uses Lean 4.37.1 and Lean's standard library, with no Mathlib dependency.
 The [written proof](../docs/fingerprint-proof.md) explains the construction and
 its relationship to the Rust implementation.
@@ -39,7 +39,7 @@ at most on Lean's standard logical axioms `propext`, `Classical.choice`, and
 ## Assumptions and scope
 
 The formal model takes the hash function as an argument. A fixed digest-width
-hypothesis describes BLAKE3 or SHA-512. Binding theorems use an explicit
+hypothesis describes BLAKE3. Binding theorems use an explicit
 collision-freedom hypothesis on the finite computation transcripts. The forward
 equivalence results require no such collision hypothesis. Collision-witness
 theorems remove that hypothesis and establish existence of distinct hash inputs

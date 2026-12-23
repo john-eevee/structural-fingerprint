@@ -95,7 +95,7 @@ compared exactly before manifests can be compared.
 | FASTQ | Yes | Yes | — | Yes |
 | JSON and all other formats | Yes | — | — | — |
 
-All fingerprints use compressed Merkle trie aggregation.
+All structural fingerprints use compressed Merkle trie aggregation.
 Choose the format with `Document::from_path`, `from_reader` or `from_bytes`,
 and configure the mode through `Document::with_mode`. The default mode is
 `Structural`.
@@ -130,11 +130,13 @@ uses exactly one byte (`00` or `01`), `Null` has zero fields, and `Bytes` uses
 its binary payload as one field. The `Bytes` kind is used by Arrow and Parquet. Sequence component tags and fields are defined in section 4.
 
 Node identities are kept separately from their content digests. Array
-identities are zero-based decimal indices. Object identities are UTF-8 keys,
-and object keys must be unique. In a `Multiset` container, the identity of
-each child is the lowercase hexadecimal child content digest. Duplicates are
-retained. A multiset is unordered and has its own `multiset` container tag.
-The manifest stores objects and multisets in ascending identity order.
+identities are zero-based decimal indices, except the root array of FASTA or
+FASTQ records, whose children use record or read identifiers (the first token
+of each record's header). Object identities are UTF-8 keys, and object keys
+must be unique. In a `Multiset` container, the identity of each child is the
+lowercase hexadecimal child content digest. Duplicates are retained. A
+multiset is unordered and has its own `multiset` container tag. The manifest
+stores objects and multisets in ascending identity order.
 
 For each child `c`, use its UTF-8 identity as `I` except in the applicable
 FASTA/FASTQ content-multiset mode, where `I` is the binary record/read digest.
@@ -596,8 +598,10 @@ attributes, and content. Numeric and other supported fixed-width elements
 are read in logical row-major order using bounded hyperslabs, retaining the
 original element byte order. Their content is `{"chunks_blake3": chunks(bytes)}`.
 String datasets use `{"strings": [decoded_strings...]}` with native string
-padding removed. Attributes retain datatype, shape and either decoded strings
-or a BLAKE3 hash of raw attribute bytes under `bytes_blake3`.
+padding removed. An attribute is an object with `datatype`, `shape`, and
+`content`; `content` is either `{"strings": [decoded_strings...]}` for
+decoded strings or `{"bytes_blake3": "<lowercase hexadecimal BLAKE3 digest>"}`
+for a BLAKE3 hash of the raw attribute bytes.
 
 **Warning.** Logical shape, datatype, values, names and attributes are committed.
 Physical chunk/compression layout is abstracted by the native reader, but
@@ -612,9 +616,12 @@ The root and nested groups contain `attributes`, `dimensions`, `variables`
 and `groups`, keyed by names. Attributes retain the native parser's debug
 representation of their values. Each dimension records decimal size and a
 boolean `unlimited`. Variables contain attributes, datatype (native debug
-representation), ordered dimension names, shape, and content.
-Numeric values are streamed in row-major hyperslabs, encoded as big-endian
-bytes of their native type, then chunked with BLAKE3. Supported numeric types
+representation), ordered dimension names, shape, and content. `content` is an
+object containing `{"chunks_blake3": chunks(bytes)}` for numeric variables,
+`{"text": string}` for a character variable, or
+`{"strings": [decoded_strings...]}` for a string variable. Numeric values are
+streamed in row-major hyperslabs, encoded as big-endian bytes of their native
+type, then chunked with BLAKE3. Supported numeric types
 are `Byte` (i8), `Short` (i16), `Int` (i32), `Float` (f32), `Double` (f64),
 `UByte` (u8), `UShort` (u16), `UInt` (u32), `Int64` (i64) and `UInt64` (u64). Character variables must
 represent one string. Its bytes are decoded with lossy UTF-8 and trailing
@@ -656,8 +663,9 @@ previous fingerprints. Blob payload hashes always use BLAKE3.
 #### TAR (`tar`)
 
 The root is an object keyed by decoded UTF-8 member paths. Each member is
-`{"kind": decimal_entry_type_byte, "target": link_target_or_null,
-"content_blake3": B3hex(member_content_bytes)}`. Link targets use the native
+`{"kind": decimal_string_entry_type_byte, "target": link_target_or_null,
+"content_blake3": B3hex(member_content_bytes)}`. The entry type byte is stored
+as its decimal digit string. Link targets use the native
 reader's lossy string conversion. Member enumeration order is ignored and
 duplicate member identities are rejected.
 

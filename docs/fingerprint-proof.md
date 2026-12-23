@@ -8,7 +8,7 @@ hash function during the computation.
 
 This document proves those statements for the construction used by the
 [`structural-fingerprint` crate](..), including compressed Merkle
-tries, duplicate records, disk-backed indexes and the FASTQ pipeline. The [format and encoding specification](structural-fingerprints.md)
+tries, duplicate records, disk-backed indexes and the FASTQ pipeline. The [format and encoding specification](fingerprint-specification.md)
 defines the accepted input formats. The proof reasoning uses mathematical
 induction and implementation invariants. A corresponding [Lean model](../proofs/Fingerprint.lean)
 machine-checks the core framing, aggregation, streaming-trie and complete FASTA
@@ -111,7 +111,7 @@ $$
 L(x)=\operatorname{u64be}(|x|)\Vert x.
 $$
 
-The framed hash implemented in [`structural.rs`](../src/structural.rs)
+The framed hash implemented in [`framing.rs`](../src/framing.rs)
 is
 
 $$
@@ -326,7 +326,7 @@ F_\sigma(x)=F_{\texttt{artifact}}(f,m,D_{\mathrm{root}}(x)).
 $$
 
 The fields $f$ and $m$ denote the literal format and mode tags defined in the
-[encoding specification](structural-fingerprints.md).
+[encoding specification](fingerprint-specification.md).
 
 **Theorem 1 (equivalence and determinism).** For supported $\sigma$ and
 successfully processed artifacts $x,y$,
