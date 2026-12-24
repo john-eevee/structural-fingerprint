@@ -78,6 +78,64 @@ control for raw byte hashing.
 - [GRCh38 benchmark](docs/grch38-benchmark.md) — genome-scale FASTA
   measurement.
 
+## Swift / C FFI
+
+The crate also builds a static C ABI library and ships a header for Swift:
+
+- Header: [`include/structural_fingerprint.h`](include/structural_fingerprint.h)
+- Swift module map: [`include/module.modulemap`](include/module.modulemap)
+- Static archive after `cargo build --release --lib`:
+  `target/release/libstructural_fingerprint.a`
+
+Add the archive to the Swift target and import the header through a bridging
+header or add `include` to the header search path and `import
+StructuralFingerprint`. The exported API fingerprints bytes or paths, returns a
+32-byte digest, produces a streaming JSON manifest buffer, and exposes an
+opaque cancellation token.
+
+```swift
+import Foundation
+import StructuralFingerprint // or expose the header via a bridging header
+
+let data = Data(">a\nACGT\n".utf8)
+let options = SfOptions(
+    format: Int32(SF_FORMAT_FASTA),
+    mode: Int32(SF_MODE_STRUCTURAL),
+    cancel_token: nil,
+    reference_fasta: nil,
+    reference_fasta_len: 0
+)
+var digest = [UInt8](repeating: 0, count: 32)
+var error = [CChar](repeating: 0, count: 256)
+let status = data.withUnsafeBytes { bytes in
+    withUnsafePointer(to: options) { optionsPointer in
+        digest.withUnsafeMutableBufferPointer { digestBuffer in
+            error.withUnsafeMutableBufferPointer { errorBuffer in
+                sf_fingerprint_bytes(
+                    bytes.bindMemory(to: UInt8.self).baseAddress,
+                    data.count,
+                    optionsPointer,
+                    digestBuffer.baseAddress,
+                    errorBuffer.baseAddress,
+                    errorBuffer.count
+                )
+            }
+        }
+    }
+}
+guard status == SF_STATUS_OK else {
+    let message = error.withUnsafeBufferPointer { buffer in
+        String(cString: buffer.baseAddress!)
+    }
+    fatalError("fingerprint failed (\(status)): \(message)")
+}
+```
+
+For cancellation, create a token with `sf_cancel_token_new()`, pass its pointer
+in `SfOptions.cancel_token`, call `sf_cancel_token_cancel(token)` from another
+thread when needed, and release it with `sf_cancel_token_free(token)`. Manifest
+buffers returned in `SfBuffer` must be released with `sf_buffer_free(buffer)`.
+
 ## Development
 
 `mise` pins the toolchain and exposes the checks; plain `cargo build` and

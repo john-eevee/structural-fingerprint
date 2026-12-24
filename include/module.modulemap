@@ -1,0 +1,5 @@
+module StructuralFingerprint {
+    header "structural_fingerprint.h"
+    link "structural_fingerprint"
+    export *
+}

@@ -2,6 +2,9 @@
 
 /// Cooperative cancellation support.
 pub mod cancel;
+/// C ABI exported for FFI consumers such as Swift.
+#[allow(unsafe_code)]
+pub mod ffi;
 /// Files support library.
 pub mod files;
 /// Structural fingerprints and comparisons.

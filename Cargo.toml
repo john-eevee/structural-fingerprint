@@ -6,11 +6,15 @@ rust-version = "1.100.1"
 description = "A computational experiment workbench: reproducibility through experiment ancestry"
 publish = false
 
+[lib]
+crate-type = ["rlib", "staticlib"]
+
 # A deliberately small lint set shared by every target in the crate. Clippy
 # pedantic plus explicit denial of aborting error paths keeps the library
-# fallible; `clippy.toml` exempts tests from unwrap, expect and panic.
+# fallible; `clippy.toml` exempts tests from unwrap, expect and panic. The
+# FFI module is the only place allowed to opt out of the unsafe-code denial.
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [lints.clippy]
