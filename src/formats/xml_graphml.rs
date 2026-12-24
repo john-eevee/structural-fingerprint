@@ -3,6 +3,7 @@ use super::{
     nodes::{object, open, string, string_array},
 };
 use crate::{
+    cancel::{self, CancellationToken},
     index_pipeline::Pipeline,
     structural::{Format, Kind, Specification},
     structural_index::{Index, Parent},
@@ -99,16 +100,18 @@ pub(super) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let mut reader = NsReader::from_reader(input);
     reader.config_mut().expand_empty_elements = true;
     reader.config_mut().check_comments = true;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let mut stack: Vec<Element> = Vec::new();
     let mut buffer = Vec::new();
     let mut seen_root = false;
     let mut seen_content = false;
     loop {
+        cancel::check(token)?;
         let event = reader.read_event_into(&mut buffer).map_err(invalid)?;
         match event {
             Event::Start(start) => {

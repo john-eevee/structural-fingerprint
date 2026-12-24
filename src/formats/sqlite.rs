@@ -3,6 +3,8 @@ use super::{
     nodes::{open, optional_string, string, string_array},
 };
 use crate::{
+    cancel::{self, CancellationToken},
+    files::copy_cancellable,
     index_pipeline::Pipeline,
     structural::{Kind, Node, Specification, container, hex_digest},
     structural_index::Index,
@@ -15,21 +17,24 @@ pub(super) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("artifact.sqlite");
     let mut file = std::fs::File::create(&path)?;
-    io::copy(&mut reader, &mut file)?;
+    copy_cancellable(&mut reader, &mut file, token)?;
     drop(file);
+    cancel::check(token)?;
     let connection =
         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(invalid)?;
     connection.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-4096; PRAGMA temp_store=FILE;").map_err(invalid)?;
     let mut schema = connection.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").map_err(invalid)?;
     let mut objects = schema.query([]).map_err(invalid)?;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Object)?;
     let mut ordinal = 0;
     while let Some(object) = objects.next().map_err(invalid)? {
+        cancel::check(token)?;
         let kind: String = object.get(0).map_err(invalid)?;
         let name: String = object.get(1).map_err(invalid)?;
         let table: String = object.get(2).map_err(invalid)?;
@@ -46,6 +51,7 @@ pub(super) fn parse(
             let mut cursor = statement.query([]).map_err(invalid)?;
             let mut index = 0;
             while let Some(row) = cursor.next().map_err(invalid)? {
+                cancel::check(token)?;
                 let cells = (0..columns)
                     .map(|column| {
                         let value = row.get_ref(column).map_err(invalid)?;

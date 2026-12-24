@@ -3,6 +3,8 @@ use super::{
     nodes::{open, optional_string, string},
     npy::numpy_array,
 };
+use crate::cancel::{self, CancellationToken};
+use crate::files::copy_cancellable;
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Format, Kind, Node, Specification, container};
 use crate::structural_index::Index;
@@ -13,11 +15,13 @@ pub(super) fn tar(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Object)?;
     let mut archive = tar::Archive::new(reader);
     for (ordinal, entry) in archive.entries()?.enumerate() {
+        cancel::check(token)?;
         let entry = entry?;
         let name = entry
             .path()?
@@ -31,7 +35,7 @@ pub(super) fn tar(
         pipeline.push(
             root,
             ordinal,
-            archive_member(spec, name, &kind, target.as_deref(), entry)?,
+            archive_member(spec, name, &kind, target.as_deref(), entry, token)?,
         )?;
     }
     pipeline.close(root.id, root.kind, None, 0, "")?;
@@ -46,27 +50,38 @@ pub(super) fn zip(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let mut file = tempfile::tempfile()?;
-    io::copy(&mut reader, &mut file)?;
+    copy_cancellable(&mut reader, &mut file, token)?;
+    cancel::check(token)?;
     file.rewind()?;
     let mut archive = zip::ZipArchive::new(file).map_err(invalid)?;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Object)?;
     for ordinal in 0..archive.len() {
+        cancel::check(token)?;
         let member = archive.by_index(ordinal).map_err(invalid)?;
         let name = member.name().to_owned();
         if spec.format == Format::Npz {
             if !name.ends_with(".npy") {
                 return Err(invalid("NPZ requires unique .npy members"));
             }
-            numpy_array(&mut pipeline, spec, Some(root), ordinal, &name, member)?;
+            numpy_array(
+                &mut pipeline,
+                spec,
+                Some(root),
+                ordinal,
+                &name,
+                member,
+                token,
+            )?;
         } else {
             let kind = if member.is_dir() { "directory" } else { "file" };
             pipeline.push(
                 root,
                 ordinal,
-                archive_member(spec, name, kind, None, member)?,
+                archive_member(spec, name, kind, None, member, token)?,
             )?;
         }
     }
@@ -80,9 +95,10 @@ fn archive_member(
     kind: &str,
     target: Option<&str>,
     mut content: impl Read,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Node> {
     let mut hash = blake3::Hasher::new();
-    io::copy(&mut content, &mut hash)?;
+    copy_cancellable(&mut content, &mut hash, token)?;
     let target = optional_string(spec, "target", target);
     let mut member = container(
         spec,

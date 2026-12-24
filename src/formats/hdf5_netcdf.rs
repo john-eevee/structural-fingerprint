@@ -3,6 +3,8 @@ use super::{
     nodes::{boolean, object, open, string, string_array},
 };
 use crate::{
+    cancel::{self, CancellationToken},
+    files::copy_cancellable,
     index_pipeline::Pipeline,
     structural::{Kind, Node, Specification},
     structural_index::{Index, Parent},
@@ -20,9 +22,12 @@ use std::{
 const SLAB_BYTES: usize = 256 * 1024;
 const HASH_CHUNK: usize = 4096;
 
-fn temporary(mut input: impl Read) -> io::Result<tempfile::NamedTempFile> {
+fn temporary(
+    mut input: impl Read,
+    token: Option<&CancellationToken>,
+) -> io::Result<tempfile::NamedTempFile> {
     let mut file = tempfile::NamedTempFile::new()?;
-    io::copy(&mut input, &mut file)?;
+    copy_cancellable(&mut input, &mut file, token)?;
     Ok(file)
 }
 
@@ -31,9 +36,14 @@ fn shape_node(spec: Specification, identity: &str, shape: &[u64]) -> Node {
     string_array(spec, identity, dims.iter().map(String::as_str))
 }
 
-fn attributes(spec: Specification, values: Vec<Attribute>) -> io::Result<Node> {
+fn attributes(
+    spec: Specification,
+    values: Vec<Attribute>,
+    token: Option<&CancellationToken>,
+) -> io::Result<Node> {
     let mut result = Vec::new();
     for value in values {
+        cancel::check(token)?;
         let content = if let Some(strings) = value.decoded_strings {
             string_array(spec, "strings", strings.iter().map(String::as_str))
         } else {
@@ -149,12 +159,17 @@ impl H5Type for RawElement {
     }
 }
 
-fn each_raw(dataset: &Dataset, mut visit: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
+fn each_raw(
+    dataset: &Dataset,
+    mut visit: impl FnMut(&[u8]) -> io::Result<()>,
+    token: Option<&CancellationToken>,
+) -> io::Result<()> {
     if dataset.num_elements().map_err(invalid)? == 0 {
         return Ok(());
     }
     let element_size = dataset.raw_element_size().map_err(invalid)?;
     for selection in Slabs::new(dataset.shape(), SLAB_BYTES / element_size.max(1)) {
+        cancel::check(token)?;
         let selection = SliceInfo {
             selections: selection
                 .into_iter()
@@ -168,14 +183,21 @@ fn each_raw(dataset: &Dataset, mut visit: impl FnMut(&[u8]) -> io::Result<()>) -
         let values = dataset
             .read_slice::<RawElement>(&selection)
             .map_err(invalid)?;
-        for value in &values {
+        for (index, value) in values.iter().enumerate() {
+            if index % 1024 == 0 {
+                cancel::check(token)?;
+            }
             visit(&value.0)?;
         }
     }
     Ok(())
 }
 
-fn strings(dataset: &Dataset, mut visit: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+fn strings(
+    dataset: &Dataset,
+    mut visit: impl FnMut(&str) -> io::Result<()>,
+    token: Option<&CancellationToken>,
+) -> io::Result<()> {
     let (variable, padding) = match dataset.dtype() {
         Datatype::String { size, padding, .. } => (matches!(size, StringSize::Variable), *padding),
         Datatype::VarLen {
@@ -186,32 +208,37 @@ fn strings(dataset: &Dataset, mut visit: impl FnMut(&str) -> io::Result<()>) -> 
         } if base.is_vlen_string_base() => (true, *padding),
         _ => return Err(invalid("unsupported HDF5 string datatype")),
     };
-    each_raw(dataset, |raw| {
-        let decoded;
-        let bytes = if variable {
-            decoded = dataset
-                .resolve_vlen_reference_bytes(raw, 1)
-                .map_err(invalid)?;
-            &decoded
-        } else {
-            raw
-        };
-        let end = match padding {
-            StringPadding::NullTerminate => bytes
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(bytes.len()),
-            StringPadding::NullPad => bytes
-                .iter()
-                .rposition(|&byte| byte != 0)
-                .map_or(0, |index| index + 1),
-            StringPadding::SpacePad => bytes
-                .iter()
-                .rposition(|&byte| byte != b' ')
-                .map_or(0, |index| index + 1),
-        };
-        visit(std::str::from_utf8(&bytes[..end]).map_err(invalid)?)
-    })
+    each_raw(
+        dataset,
+        |raw| {
+            cancel::check(token)?;
+            let decoded;
+            let bytes = if variable {
+                decoded = dataset
+                    .resolve_vlen_reference_bytes(raw, 1)
+                    .map_err(invalid)?;
+                &decoded
+            } else {
+                raw
+            };
+            let end = match padding {
+                StringPadding::NullTerminate => bytes
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .unwrap_or(bytes.len()),
+                StringPadding::NullPad => bytes
+                    .iter()
+                    .rposition(|&byte| byte != 0)
+                    .map_or(0, |index| index + 1),
+                StringPadding::SpacePad => bytes
+                    .iter()
+                    .rposition(|&byte| byte != b' ')
+                    .map_or(0, |index| index + 1),
+            };
+            visit(std::str::from_utf8(&bytes[..end]).map_err(invalid)?)
+        },
+        token,
+    )
 }
 
 struct Chunks<'a> {
@@ -275,14 +302,19 @@ fn string_content(
     spec: Specification,
     content: Parent,
     dataset: &Dataset,
+    token: Option<&CancellationToken>,
 ) -> io::Result<()> {
     let parent = open(pipeline, Some(content), 0, "strings", Kind::Array)?;
     let mut ordinal = 0;
-    strings(dataset, |value| {
-        pipeline.push(parent, ordinal, string(spec, ordinal.to_string(), value))?;
-        ordinal += 1;
-        Ok(())
-    })?;
+    strings(
+        dataset,
+        |value| {
+            pipeline.push(parent, ordinal, string(spec, ordinal.to_string(), value))?;
+            ordinal += 1;
+            Ok(())
+        },
+        token,
+    )?;
     pipeline.close(parent.id, parent.kind, Some(content), 0, "strings")
 }
 
@@ -291,14 +323,17 @@ pub(super) fn hdf5(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let file = temporary(input)?;
+    let file = temporary(input, token)?;
+    cancel::check(token)?;
     let hdf5 = hdf5_reader::Hdf5File::open_with_options(
         file.path(),
         hdf5_reader::OpenOptions::default().with_chunk_cache_bytes(0),
     )
     .map_err(invalid)?;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    cancel::check(token)?;
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     hdf_group(
         &mut pipeline,
         spec,
@@ -307,10 +342,12 @@ pub(super) fn hdf5(
         "",
         &hdf5.root_group().map_err(invalid)?,
         0,
+        token,
     )?;
     pipeline.finish()
 }
 
+#[allow(clippy::too_many_arguments)] // Native dataset traversal with explicit parent, path and cancellation.
 fn hdf_group(
     pipeline: &mut Pipeline,
     spec: Specification,
@@ -319,7 +356,9 @@ fn hdf_group(
     identity: &str,
     value: &Group,
     depth: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<()> {
+    cancel::check(token)?;
     if depth > 128 {
         return Err(invalid("HDF5 group nesting limit exceeded"));
     }
@@ -327,25 +366,26 @@ fn hdf_group(
     pipeline.push(
         root,
         0,
-        attributes(spec, value.attributes().map_err(invalid)?)?,
+        attributes(spec, value.attributes().map_err(invalid)?, token)?,
     )?;
     let datasets = open(pipeline, Some(root), 1, "datasets", Kind::Object)?;
     for (index, dataset) in value.datasets().map_err(invalid)?.iter().enumerate() {
+        cancel::check(token)?;
         let name = dataset.name();
         let node = open(pipeline, Some(datasets), index, name, Kind::Object)?;
-        pipeline.push(node, 0, attributes(spec, dataset.attributes())?)?;
+        pipeline.push(node, 0, attributes(spec, dataset.attributes(), token)?)?;
         let content = open(pipeline, Some(node), 1, "content", Kind::Object)?;
         match dataset.dtype() {
             Datatype::String { .. }
             | Datatype::VarLen {
                 kind: VarLenKind::String,
                 ..
-            } => string_content(pipeline, spec, content, dataset)?,
+            } => string_content(pipeline, spec, content, dataset, token)?,
             Datatype::VarLen { .. } | Datatype::Reference { .. } => {
                 return Err(invalid("unsupported HDF5 dataset datatype"));
             }
             _ => chunk_content(pipeline, spec, content, |chunks| {
-                each_raw(dataset, |bytes| chunks.push(bytes))
+                each_raw(dataset, |bytes| chunks.push(bytes), token)
             })?,
         }
         pipeline.close(content.id, content.kind, Some(node), 1, "content")?;
@@ -360,6 +400,7 @@ fn hdf_group(
     pipeline.close(datasets.id, datasets.kind, Some(root), 1, "datasets")?;
     let groups = open(pipeline, Some(root), 2, "groups", Kind::Object)?;
     for (index, child) in value.groups().map_err(invalid)?.iter().enumerate() {
+        cancel::check(token)?;
         hdf_group(
             pipeline,
             spec,
@@ -368,6 +409,7 @@ fn hdf_group(
             child.name(),
             child,
             depth + 1,
+            token,
         )?;
     }
     pipeline.close(groups.id, groups.kind, Some(root), 2, "groups")?;
@@ -379,14 +421,18 @@ pub(super) fn netcdf(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let temporary = temporary(input)?;
+    let temporary = temporary(input, token)?;
+    cancel::check(token)?;
     let file = NcFile::open(temporary.path()).map_err(invalid)?;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    cancel::check(token)?;
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let source = NcSource {
         file: &file,
         path: temporary.path(),
         spec,
+        token: token.cloned(),
     };
     source.group(
         &mut pipeline,
@@ -404,6 +450,7 @@ struct NcSource<'a> {
     file: &'a NcFile,
     path: &'a Path,
     spec: Specification,
+    token: Option<CancellationToken>,
 }
 impl NcSource<'_> {
     fn attrs(&self, values: &[netcdf_reader::NcAttribute]) -> Node {
@@ -427,6 +474,7 @@ impl NcSource<'_> {
         value: &NcGroup,
         depth: usize,
     ) -> io::Result<()> {
+        cancel::check(self.token.as_ref())?;
         if depth > 128 {
             return Err(invalid("NetCDF group nesting limit exceeded"));
         }
@@ -457,6 +505,7 @@ impl NcSource<'_> {
         )?;
         let variables = open(pipeline, Some(root), 3, "variables", Kind::Object)?;
         for (index, variable) in value.variables.iter().enumerate() {
+            cancel::check(self.token.as_ref())?;
             let name = format!("{path}/{}", variable.name);
             let node = open(
                 pipeline,
@@ -473,6 +522,7 @@ impl NcSource<'_> {
                     chunk_content(pipeline, spec, content, |chunks| {
                         for selection in Slabs::new(&shape, SLAB_BYTES / std::mem::size_of::<$ty>())
                         {
+                            cancel::check(self.token.as_ref())?;
                             let selection = NcSliceInfo {
                                 selections: selection
                                     .into_iter()
@@ -523,12 +573,17 @@ impl NcSource<'_> {
                             .map_err(invalid)?
                             .with_padded_shape(&shape)
                             .map_err(invalid)?;
-                        each_raw(&dataset, |value| {
-                            bytes.extend_from_slice(value);
-                            Ok(())
-                        })?;
+                        each_raw(
+                            &dataset,
+                            |value| {
+                                bytes.extend_from_slice(value);
+                                Ok(())
+                            },
+                            self.token.as_ref(),
+                        )?;
                     } else {
                         for selection in Slabs::new(&shape, SLAB_BYTES) {
+                            cancel::check(self.token.as_ref())?;
                             let selection = NcSliceInfo {
                                 selections: selection
                                     .into_iter()
@@ -562,7 +617,7 @@ impl NcSource<'_> {
                         .map_err(invalid)?
                         .with_padded_shape(&shape)
                         .map_err(invalid)?;
-                    string_content(pipeline, spec, content, &dataset)?;
+                    string_content(pipeline, spec, content, &dataset, self.token.as_ref())?;
                 }
                 _ => return Err(invalid("unsupported NetCDF user-defined datatype")),
             }
@@ -587,6 +642,7 @@ impl NcSource<'_> {
         pipeline.close(variables.id, variables.kind, Some(root), 3, "variables")?;
         let groups = open(pipeline, Some(root), 2, "groups", Kind::Object)?;
         for (index, child) in value.groups.iter().enumerate() {
+            cancel::check(self.token.as_ref())?;
             self.group(
                 pipeline,
                 Some(groups),

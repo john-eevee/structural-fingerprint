@@ -2,6 +2,7 @@ use super::{
     invalid,
     nodes::{open, optional_string, string, string_array},
 };
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Format, Kind, Specification, container};
 use crate::structural_index::Index;
@@ -13,9 +14,10 @@ pub(super) fn annotation(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let format = spec.format;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Object)?;
     let directives = open(&mut pipeline, Some(root), 0, "directives", Kind::Array)?;
     let records = open(&mut pipeline, Some(root), 2, "records", Kind::Array)?;
@@ -25,6 +27,7 @@ pub(super) fn annotation(
     let mut line = String::new();
     let mut line_number = 0;
     loop {
+        cancel::check(token)?;
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             break;
@@ -39,9 +42,10 @@ pub(super) fn annotation(
         if line == "##FASTA" && format == Format::Gff3 {
             use crate::structural::Mode;
             let fasta_spec = Specification::new(Format::Fasta, Mode::Structural);
-            let digest = super::fasta::parse(&mut reader, fasta_spec, threshold, false, workers)?
-                .complete()?
-                .into_digest();
+            let digest =
+                super::fasta::parse(&mut reader, fasta_spec, threshold, false, workers, token)?
+                    .complete()?
+                    .into_digest();
             embedded_fasta = Some(crate::structural::hex_digest(&digest));
             break;
         }

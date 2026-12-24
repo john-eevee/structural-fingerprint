@@ -2,6 +2,7 @@ use super::{
     invalid,
     nodes::{open, string},
 };
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Specification};
 use crate::structural_index::{Index, Parent};
@@ -12,8 +13,9 @@ pub(super) fn embl(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Array)?;
     let mut record: Option<Parent> = None;
     let mut sections: Option<Parent> = None;
@@ -22,6 +24,7 @@ pub(super) fn embl(
     let mut sequence = blake3::Hasher::new();
     let mut in_sequence = false;
     for line in reader.lines() {
+        cancel::check(token)?;
         let line = line?;
         if line == "//" {
             let (Some(record_parent), Some(sections_parent)) = (record.take(), sections.take())

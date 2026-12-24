@@ -29,6 +29,9 @@ manifest using native, streaming parsers and BLAKE3:
 - **Transparent gzip**: gzip inputs are detected by magic bytes and decoded
   automatically. `structural::raw_digest` hashes exact bytes, including any
   compression envelope.
+- **Cooperative cancellation**: attach a thread-safe `CancellationToken` with
+  `with_cancellation_token`; cancelled work returns an `io::Error` containing
+  `Cancelled` and releases temporary files and indexes.
 
 ## Quick start
 
@@ -58,8 +61,10 @@ let digest = Document::from_path(Format::Fastq, "reads.fastq.gz")
 
 Inputs can come from `Document::from_path`, `Document::from_reader` or
 `Document::from_bytes`. Tuning hooks include `with_disk_index_threshold`,
-`with_workers`, FASTA `with_parallel_hashing`, and `with_reference_fasta` for
-CRAM files that need an external reference.
+`with_workers`, FASTA `with_parallel_hashing`, `with_reference_fasta` for
+CRAM files that need an external reference, and `with_cancellation_token` for
+cooperative cancellation. `raw_digest_with_token` offers the same cancellation
+control for raw byte hashing.
 
 ## Documentation
 

@@ -5,6 +5,7 @@ use super::{
     nodes::{boolean, open, string},
 };
 use crate::{
+    cancel::{self, CancellationToken},
     index_pipeline::Pipeline,
     structural::{Kind, Specification, hex_digest},
     structural_index::{Id, Index, Parent},
@@ -23,10 +24,13 @@ pub(super) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
+    cancel::check(token)?;
     let mut prefix = [0; 3];
     let mut length = 0;
     while length < prefix.len() {
+        cancel::check(token)?;
         let count = reader.read(&mut prefix[length..])?;
         if count == 0 {
             break;
@@ -45,7 +49,7 @@ pub(super) fn parse(
         encoding,
         error: None,
     };
-    let result = parse_events(&mut chars, spec, threshold, workers);
+    let result = parse_events(&mut chars, spec, threshold, workers, token);
     if let Some(error) = chars.error {
         return Err(error);
     }
@@ -130,10 +134,11 @@ fn parse_events(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let mut state = State {
         parser: Parser::new(chars),
-        pipeline: Pipeline::new(spec, threshold, workers),
+        pipeline: Pipeline::new(spec, threshold, workers, token),
         spec,
         anchors: HashMap::new(),
     };
@@ -172,6 +177,7 @@ impl<T: Iterator<Item = char>> State<T> {
         identity: &str,
         depth: usize,
     ) -> io::Result<Id> {
+        self.pipeline.check()?;
         if depth > 128 {
             return Err(invalid("YAML nesting limit exceeded"));
         }
@@ -297,6 +303,7 @@ impl<T: Iterator<Item = char>> State<T> {
         let items = open(&mut self.pipeline, Some(node), 1, "1", Kind::Array)?;
         let mut index = 0;
         while self.parser.peek().map_err(invalid)?.0 != Event::SequenceEnd {
+            self.pipeline.check()?;
             self.value(Some(items), index, &index.to_string(), depth + 1)?;
             index += 1;
         }
@@ -320,6 +327,7 @@ impl<T: Iterator<Item = char>> State<T> {
         let entries = open(&mut self.pipeline, Some(node), 1, "1", Kind::Object)?;
         let mut index = 0;
         while self.parser.peek().map_err(invalid)?.0 != Event::MappingEnd {
+            self.pipeline.check()?;
             let pair = open(
                 &mut self.pipeline,
                 Some(entries),

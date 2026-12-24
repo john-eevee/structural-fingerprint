@@ -6,6 +6,7 @@
 //! order. Opening, closing, or querying a container flushes the current batch
 //! first, so index mutations stay ordered.
 
+use crate::cancel::{self, CancellationToken};
 use crate::model::{Kind, Node, Specification};
 use crate::structural_index::{Id, Index, Parent, PreparedTree};
 use rayon::prelude::*;
@@ -42,16 +43,28 @@ pub(crate) struct Pipeline {
     workers: usize,
     pool: Option<rayon::ThreadPool>,
     batch: Option<Batch>,
+    token: Option<CancellationToken>,
 }
 
 impl Pipeline {
-    pub(crate) fn new(spec: Specification, threshold: Option<usize>, workers: usize) -> Self {
+    pub(crate) fn new(
+        spec: Specification,
+        threshold: Option<usize>,
+        workers: usize,
+        token: Option<&CancellationToken>,
+    ) -> Self {
+        let token = token.cloned();
         Self {
-            index: Index::new(spec, threshold),
+            index: Index::new(spec, threshold, token.clone()),
             workers,
             pool: None,
             batch: None,
+            token,
         }
+    }
+
+    pub(crate) fn check(&self) -> io::Result<()> {
+        cancel::check(self.token.as_ref())
     }
 
     pub(crate) fn open(
@@ -60,11 +73,13 @@ impl Pipeline {
         ordinal: usize,
         node: Node,
     ) -> io::Result<Id> {
+        self.check()?;
         self.flush()?;
         self.index.insert(parent, ordinal, node)
     }
 
     pub(crate) fn push(&mut self, parent: Parent, ordinal: usize, node: Node) -> io::Result<()> {
+        self.check()?;
         if self
             .batch
             .as_ref()
@@ -82,12 +97,16 @@ impl Pipeline {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        self.check()?;
         let Some(Batch { parent, nodes, .. }) = self.batch.take() else {
             return Ok(());
         };
         let spec = self.index.specification();
-        let prepare =
-            |item: PendingNode| PreparedTree::new(spec, parent.kind, item.ordinal, item.node);
+        let token = self.token.clone();
+        let prepare = |item: PendingNode| -> io::Result<PreparedTree> {
+            cancel::check(token.as_ref())?;
+            PreparedTree::new(spec, parent.kind, item.ordinal, item.node, token.as_ref())
+        };
         let trees: Vec<PreparedTree> = if self.workers > 1 {
             let pool = match &self.pool {
                 Some(pool) => pool,
@@ -98,11 +117,17 @@ impl Pipeline {
                         .map_err(io::Error::other)?,
                 ),
             };
-            pool.install(|| nodes.into_par_iter().map(prepare).collect())
+            pool.install(|| {
+                nodes
+                    .into_par_iter()
+                    .map(prepare)
+                    .collect::<io::Result<_>>()
+            })?
         } else {
-            nodes.into_iter().map(prepare).collect()
+            nodes.into_iter().map(prepare).collect::<io::Result<_>>()?
         };
         for tree in trees {
+            self.check()?;
             self.index.insert_prepared_tree(parent, tree)?;
         }
         Ok(())
@@ -116,12 +141,14 @@ impl Pipeline {
         ordinal: usize,
         identity: &str,
     ) -> io::Result<()> {
+        self.check()?;
         self.flush()?;
         self.index
             .finish_container(id, kind, parent, ordinal, identity)
     }
 
     pub(crate) fn digest(&mut self, id: Id) -> io::Result<Vec<u8>> {
+        self.check()?;
         self.flush()?;
         Ok(self.index.node(id)?.digest)
     }
@@ -132,6 +159,7 @@ impl Pipeline {
         id: Id,
         identity: &str,
     ) -> io::Result<()> {
+        self.check()?;
         self.flush()?;
         self.index.rename_open_child(parent, id, identity)
     }
@@ -143,11 +171,13 @@ impl Pipeline {
         ordinal: usize,
         identity: &str,
     ) -> io::Result<Id> {
+        self.check()?;
         self.flush()?;
         self.index.copy_subtree(source, parent, ordinal, identity)
     }
 
     pub(crate) fn finish(mut self) -> io::Result<Index> {
+        self.check()?;
         self.flush()?;
         Ok(self.index)
     }

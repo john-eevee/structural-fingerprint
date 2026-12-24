@@ -3,6 +3,8 @@ use super::{
     nodes::{array, boolean, null, open, string},
 };
 use crate::{
+    cancel::{self, CancellationToken},
+    files::copy_cancellable,
     index_pipeline::Pipeline,
     structural::{Format, Kind, Node, Specification, leaf},
     structural_index::Index,
@@ -24,32 +26,35 @@ pub(super) fn columnar(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
+    cancel::check(token)?;
     if spec.format == Format::Parquet {
-        let file = seekable(input)?;
+        let file = seekable(input, token)?;
         let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
             .map_err(invalid)?
             .build()
             .map_err(invalid)?;
-        return batches(reader, spec, threshold, workers);
+        return batches(reader, spec, threshold, workers, token);
     }
     let mut prefix = Vec::with_capacity(6);
     (&mut input).take(6).read_to_end(&mut prefix)?;
+    cancel::check(token)?;
     let file = prefix == b"ARROW1";
     let reader = Cursor::new(prefix).chain(input);
     if file {
-        let reader =
-            arrow_ipc::reader::FileReader::try_new(seekable(reader)?, None).map_err(invalid)?;
-        batches(reader, spec, threshold, workers)
+        let reader = arrow_ipc::reader::FileReader::try_new(seekable(reader, token)?, None)
+            .map_err(invalid)?;
+        batches(reader, spec, threshold, workers, token)
     } else {
         let reader = arrow_ipc::reader::StreamReader::try_new(reader, None).map_err(invalid)?;
-        batches(reader, spec, threshold, workers)
+        batches(reader, spec, threshold, workers, token)
     }
 }
 
-fn seekable(mut reader: impl Read) -> io::Result<std::fs::File> {
+fn seekable(mut reader: impl Read, token: Option<&CancellationToken>) -> io::Result<std::fs::File> {
     let mut file = tempfile::tempfile()?;
-    io::copy(&mut reader, &mut file)?;
+    copy_cancellable(&mut reader, &mut file, token)?;
     file.rewind()?;
     Ok(file)
 }
@@ -59,10 +64,12 @@ fn batches(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
+    cancel::check(token)?;
     let schema = reader.schema();
     validate_schema(&schema)?;
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Object)?;
     let rows = open(&mut pipeline, Some(root), 0, "rows", Kind::Array)?;
     let mut tracker = arrow_ipc::writer::DictionaryTracker::new(true);
@@ -74,15 +81,17 @@ fn batches(
     pipeline.push(root, 1, schema_node)?;
     let mut ordinal = 0;
     for batch in reader {
+        cancel::check(token)?;
         let batch = batch.map_err(invalid)?;
         for column in batch.columns() {
-            validate_floats(column.as_ref())?;
+            validate_floats(column.as_ref(), token)?;
         }
         for index in 0..batch.num_rows() {
+            cancel::check(token)?;
             let cells = batch
                 .columns()
                 .iter()
-                .map(|column| cell(spec, column.as_ref(), index, 0))
+                .map(|column| cell(spec, column.as_ref(), index, 0, token))
                 .collect::<io::Result<Vec<_>>>()?;
             pipeline.push(rows, ordinal, array(spec, ordinal.to_string(), cells))?;
             ordinal += 1;
@@ -105,34 +114,49 @@ fn validate_schema(schema: &Schema) -> io::Result<()> {
 
 // Reject non-finite values even in dictionary values or nested buffers that
 // happen to be unreferenced by this batch's logical rows.
-fn validate_floats(array: &dyn Array) -> io::Result<()> {
+fn validate_floats(array: &dyn Array, token: Option<&CancellationToken>) -> io::Result<()> {
     fn finite<T: arrow_array::types::ArrowPrimitiveType>(
         array: &arrow_array::PrimitiveArray<T>,
         is_finite: impl Fn(T::Native) -> bool,
+        token: Option<&CancellationToken>,
     ) -> io::Result<()> {
-        if array.iter().flatten().any(|value| !is_finite(value)) {
-            return Err(invalid("non-finite Arrow floating-point value"));
+        for (index, value) in array.iter().flatten().enumerate() {
+            if index % 4096 == 0 {
+                cancel::check(token)?;
+            }
+            if !is_finite(value) {
+                return Err(invalid("non-finite Arrow floating-point value"));
+            }
         }
         Ok(())
     }
+    cancel::check(token)?;
     if let Some(values) = array.as_primitive_opt::<Float16Type>() {
         finite(
             values,
             <<Float16Type as arrow_array::types::ArrowPrimitiveType>::Native>::is_finite,
+            token,
         )?;
     } else if let Some(values) = array.as_primitive_opt::<Float32Type>() {
-        finite(values, f32::is_finite)?;
+        finite(values, f32::is_finite, token)?;
     } else if let Some(values) = array.as_primitive_opt::<Float64Type>() {
-        finite(values, f64::is_finite)?;
+        finite(values, f64::is_finite, token)?;
     }
     for child in array.to_data().child_data() {
-        validate_floats(arrow_array::make_array(child.clone()).as_ref())?;
+        validate_floats(arrow_array::make_array(child.clone()).as_ref(), token)?;
     }
     Ok(())
 }
 
 #[allow(clippy::too_many_lines)] // Exhaustive Arrow datatype dispatch.
-fn cell(spec: Specification, value: &dyn Array, index: usize, depth: usize) -> io::Result<Node> {
+fn cell(
+    spec: Specification,
+    value: &dyn Array,
+    index: usize,
+    depth: usize,
+    token: Option<&CancellationToken>,
+) -> io::Result<Node> {
+    cancel::check(token)?;
     if depth > 128 {
         return Err(invalid("Arrow nesting limit exceeded"));
     }
@@ -141,9 +165,11 @@ fn cell(spec: Specification, value: &dyn Array, index: usize, depth: usize) -> i
     }
     let bytes = |value: &[u8]| leaf(spec, Kind::Bytes, &[value]);
     let list = |values: &dyn Array| -> io::Result<Node> {
-        let children = (0..values.len())
-            .map(|index| cell(spec, values, index, depth + 1))
-            .collect::<io::Result<Vec<_>>>()?;
+        let mut children = Vec::with_capacity(values.len());
+        for index in 0..values.len() {
+            cancel::check(token)?;
+            children.push(cell(spec, values, index, depth + 1, token)?);
+        }
         Ok(array(spec, "", children))
     };
     macro_rules! dictionary {
@@ -152,7 +178,7 @@ fn cell(spec: Specification, value: &dyn Array, index: usize, depth: usize) -> i
             let key = dictionary
                 .key(index)
                 .ok_or_else(|| invalid("invalid Arrow dictionary key"))?;
-            return cell(spec, dictionary.values().as_ref(), key, depth + 1);
+            return cell(spec, dictionary.values().as_ref(), key, depth + 1, token);
         }};
     }
     macro_rules! run {
@@ -163,6 +189,7 @@ fn cell(spec: Specification, value: &dyn Array, index: usize, depth: usize) -> i
                 run.values().as_ref(),
                 run.get_physical_index(index),
                 depth + 1,
+                token,
             );
         }};
     }
@@ -193,7 +220,7 @@ fn cell(spec: Specification, value: &dyn Array, index: usize, depth: usize) -> i
                 .as_struct()
                 .columns()
                 .iter()
-                .map(|child| cell(spec, child.as_ref(), index, depth + 1))
+                .map(|child| cell(spec, child.as_ref(), index, depth + 1, token))
                 .collect::<io::Result<Vec<_>>>()?;
             array(spec, "", fields)
         }
@@ -210,6 +237,7 @@ fn cell(spec: Specification, value: &dyn Array, index: usize, depth: usize) -> i
                         union.child(type_id).as_ref(),
                         union.value_offset(index),
                         depth + 1,
+                        token,
                     )?,
                 ],
             )

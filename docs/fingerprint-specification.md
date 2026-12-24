@@ -209,6 +209,19 @@ Invalid inputs and unsupported features return errors. A digest from a
 successful parse describes the specified native representation and does not
 certify every scientific or domain-specific constraint of the format.
 
+Fingerprinting accepts an optional `CancellationToken`. Cancellation is a
+control operation and is not part of the artifact digest: a cancelled operation
+returns an `io::Error` containing `Cancelled` (recognizable with
+`is_cancelled_error`) instead of a fingerprint, and releases temporary files,
+spooled inputs and private disk indexes. Tokens are sticky, idempotent and may
+be shared across threads. Checks occur at input reads, records, batches, format
+slabs and manifest output boundaries. A token attached to `Document` is retained
+by `IndexedManifest`; cancelling it makes `write` and `into_manifest` return the
+cancellation error. `write` emits nothing when already cancelled, while
+cancellation during output may leave partial bytes for the caller to discard.
+`raw_digest_with_token` provides cancellation for raw byte hashing with the same
+hash contract as `raw_digest`.
+
 ## 4. Format-specific structural specifications
 
 Notation in this section uses `{"key": value}` for a structural `Object`,
@@ -709,7 +722,7 @@ recover original source offsets or infer domain equivalence.
 
 - [Unified Document API](../src/formats.rs)
 - [Structural API and comparison](../src/structural.rs), [model](../src/model.rs), [framing](../src/framing.rs), [aggregation](../src/aggregation.rs), [Merkle trie](../src/merkle_trie.rs)
-- [Shared pipeline](../src/index_pipeline.rs), [adaptive index](../src/structural_index.rs), [gzip source](../src/files.rs)
+- [Shared pipeline](../src/index_pipeline.rs), [adaptive index](../src/structural_index.rs), [gzip source](../src/files.rs), [cancellation](../src/cancel.rs)
 - [FASTA](../src/formats/fasta.rs), [FASTQ](../src/formats/fastq.rs), [JSON and JSON Lines](../src/formats/json.rs)
 - [Format dispatch](../src/formats.rs), [CSV/TSV](../src/formats/csv_tsv.rs), [BED/GFF3/GTF](../src/formats/bed_gff3_gtf.rs), [VCF/BCF](../src/formats/vcf_bcf.rs), [SAM/BAM/CRAM](../src/formats/sam_bam_cram.rs), [EMBL](../src/formats/embl.rs), [NPY](../src/formats/npy.rs), [TAR/ZIP/NPZ](../src/formats/tar_zip_npz.rs), [TOML](../src/formats/toml.rs), [YAML](../src/formats/yaml.rs), [XML/GraphML](../src/formats/xml_graphml.rs), [Newick](../src/formats/newick.rs), [Matrix Market](../src/formats/matrix_market.rs), [SQLite](../src/formats/sqlite.rs), [GenBank](../src/formats/genbank.rs), [Arrow/Parquet](../src/formats/arrow_parquet.rs), [HDF5/NetCDF](../src/formats/hdf5_netcdf.rs)
 - [Structural integration tests](../tests/structural.rs), [format integration tests](../tests/formats.rs), [FASTQ integration tests](../tests/fastq_integration.rs), [FASTA integration tests](../tests/fasta_integration.rs)

@@ -4,6 +4,7 @@ use super::{
     invalid,
     nodes::{array, boolean, object, open, string},
 };
+use crate::cancel::{self, CancellationToken};
 use crate::{
     index_pipeline::Pipeline,
     structural::{Kind, Node, Specification},
@@ -20,12 +21,14 @@ pub(super) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let mut state = TableLedger {
-        pipeline: Pipeline::new(spec, threshold, workers),
+        pipeline: Pipeline::new(spec, threshold, workers, token),
         spec,
         tables: Vec::new(),
         close: Vec::new(),
+        token: token.cloned(),
     };
     let root = state.table(None, 0, "", Definition::Explicit)?;
     let mut current = root;
@@ -34,6 +37,7 @@ pub(super) fn parse(
     let mut statement = String::new();
     let mut first = true;
     loop {
+        cancel::check(token)?;
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             break;
@@ -50,6 +54,7 @@ pub(super) fn parse(
         }
         let text = statement.trim_start_matches([' ', '\t', '\r', '\n']);
         if !text.is_empty() && !text.starts_with('#') {
+            cancel::check(token)?;
             let parsed: toml::Table = toml::from_str(text).map_err(invalid)?;
             if text.starts_with('[') {
                 let (path, array) = header_path(&parsed)?;
@@ -259,6 +264,7 @@ struct TableLedger {
     spec: Specification,
     tables: Vec<Table>,
     close: Vec<Close>,
+    token: Option<CancellationToken>,
 }
 impl TableLedger {
     fn open(
@@ -401,42 +407,40 @@ impl TableLedger {
             table = self.descend(table, key, true)?;
         }
         let (parent, ordinal) = self.next(table);
-        self.pipeline
-            .push(parent, ordinal, native_value(self.spec, key, value))
+        let value = native_value(self.spec, key, value, self.token.as_ref())?;
+        self.pipeline.push(parent, ordinal, value)
     }
 }
 
-fn native_value(spec: Specification, identity: &str, value: &Value) -> Node {
+fn native_value(
+    spec: Specification,
+    identity: &str,
+    value: &Value,
+    token: Option<&CancellationToken>,
+) -> io::Result<Node> {
+    cancel::check(token)?;
     let (tag, value) = match value {
         Value::String(value) => ("string", string(spec, "", value)),
         Value::Boolean(value) => ("boolean", boolean(spec, "", *value)),
         Value::Integer(value) => ("integer", string(spec, "", &value.to_string())),
         Value::Float(value) => ("float", string(spec, "", &value.to_bits().to_string())),
         Value::Datetime(value) => ("datetime", string(spec, "", &value.to_string())),
-        Value::Array(values) => (
-            "array",
-            array(
-                spec,
-                "",
-                values
-                    .iter()
-                    .map(|value| native_value(spec, "", value))
-                    .collect(),
-            ),
-        ),
-        Value::Table(values) => (
-            "table",
-            object(
-                spec,
-                "",
-                values
-                    .iter()
-                    .map(|(key, value)| native_value(spec, key, value))
-                    .collect(),
-            ),
-        ),
+        Value::Array(values) => {
+            let mut children = Vec::with_capacity(values.len());
+            for value in values {
+                children.push(native_value(spec, "", value, token)?);
+            }
+            ("array", array(spec, "", children))
+        }
+        Value::Table(values) => {
+            let mut children = Vec::with_capacity(values.len());
+            for (key, value) in values {
+                children.push(native_value(spec, key, value, token)?);
+            }
+            ("table", object(spec, "", children))
+        }
     };
-    array(spec, identity, vec![string(spec, "", tag), value])
+    Ok(array(spec, identity, vec![string(spec, "", tag), value]))
 }
 
 #[cfg(test)]
@@ -464,11 +468,15 @@ mod tests {
             "[a.b]\n[a]\n[a.b]\n",
         ] {
             let reference = toml::from_str::<Value>(text);
-            let streaming = parse(text.as_bytes(), spec, Some(0), 2);
+            let streaming = parse(text.as_bytes(), spec, Some(0), 2, None);
             assert_eq!(reference.is_ok(), streaming.is_ok(), "{text:?}");
             if let (Ok(reference), Ok(streaming)) = (reference, streaming) {
                 let root = streaming.complete().unwrap().into_manifest().unwrap().root;
-                assert_eq!(root, native_value(spec, "", &reference), "{text:?}");
+                assert_eq!(
+                    root,
+                    native_value(spec, "", &reference, None).unwrap(),
+                    "{text:?}"
+                );
             }
         }
     }

@@ -2,6 +2,7 @@ use super::{
     invalid,
     nodes::{open, string},
 };
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Specification, container};
 use crate::structural_index::{Index, Parent};
@@ -12,9 +13,10 @@ pub(super) fn numpy(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
-    numpy_array(&mut pipeline, spec, None, 0, "", reader)?;
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
+    numpy_array(&mut pipeline, spec, None, 0, "", reader, token)?;
     pipeline.finish()
 }
 
@@ -25,7 +27,9 @@ pub(super) fn numpy_array(
     ordinal: usize,
     identity: &str,
     reader: impl Read,
+    token: Option<&CancellationToken>,
 ) -> io::Result<()> {
+    cancel::check(token)?;
     let file = npyz::NpyFile::new(reader)?;
     if file.uses_pickled_array() {
         return Err(invalid("object arrays are unsupported"));
@@ -52,6 +56,7 @@ pub(super) fn numpy_array(
     let mut remaining = expected;
     let mut chunk = 0;
     while remaining > 0 {
+        cancel::check(token)?;
         let size = usize::try_from(remaining.min(buffer.len() as u64)).map_err(invalid)?;
         reader.read_exact(&mut buffer[..size])?;
         let digest = blake3::hash(&buffer[..size]).to_hex();

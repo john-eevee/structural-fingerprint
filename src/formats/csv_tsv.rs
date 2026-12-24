@@ -1,4 +1,5 @@
 use super::invalid;
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Node, Specification, container, leaf};
 use crate::structural_index::{Index, Parent};
@@ -10,12 +11,13 @@ pub(super) fn table(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
         .from_reader(input);
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = pipeline.open(
         None,
         0,
@@ -31,6 +33,7 @@ pub(super) fn table(
         kind: Kind::Array,
     };
     for (ordinal, record) in reader.records().enumerate() {
+        cancel::check(token)?;
         let record = record.map_err(invalid)?;
         let cells = record
             .iter()

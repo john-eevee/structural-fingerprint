@@ -1,3 +1,4 @@
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Node, Specification, leaf};
 use crate::structural_index::{Id, Index, Parent};
@@ -60,6 +61,9 @@ impl<'de> Visitor<'de> for Seed<'_> {
             ))?
             .is_some()
         {
+            self.pipeline
+                .check()
+                .map_err(|err| index_error(self.failure, err))?;
             ordinal += 1;
         }
         self.finish(id, Kind::Array)
@@ -68,6 +72,9 @@ impl<'de> Visitor<'de> for Seed<'_> {
         let id = self.start(Kind::Object)?;
         let mut ordinal = 0;
         while let Some(key) = map.next_key::<String>()? {
+            self.pipeline
+                .check()
+                .map_err(|err| index_error(self.failure, err))?;
             map.next_value_seed(self.child(
                 Parent {
                     id,
@@ -142,9 +149,10 @@ pub(crate) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> Result<Index, serde_json::Error> {
     let mut deserializer = serde_json::Deserializer::from_reader(reader);
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let mut failure = None;
     let result = Seed {
         spec,
@@ -169,8 +177,9 @@ pub(crate) fn parse_lines(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = pipeline.open(
         None,
         0,
@@ -186,6 +195,7 @@ pub(crate) fn parse_lines(
         kind: Kind::Array,
     };
     for (ordinal, line) in reader.lines().enumerate() {
+        cancel::check(token)?;
         let line = line?;
         let mut failure = None;
         let mut deserializer = serde_json::Deserializer::from_str(&line);

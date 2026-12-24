@@ -1,3 +1,4 @@
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Mode, Node, Specification, StreamHash, leaf};
 use crate::structural_index::{Index, Parent};
@@ -24,20 +25,24 @@ impl Record {
         }
     }
 
-    fn update(&mut self, mut bytes: &[u8]) {
+    fn update(&mut self, mut bytes: &[u8], token: Option<&CancellationToken>) -> io::Result<()> {
         while !bytes.is_empty() {
+            cancel::check(token)?;
             let count = bytes.len().min(PARALLEL_CHUNK - self.buffer.len());
             self.buffer.extend_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
             if self.buffer.len() == PARALLEL_CHUNK {
+                cancel::check(token)?;
                 if self.parallel {
                     self.sequence.update_parallel(&self.buffer);
                 } else {
                     self.sequence.update(&self.buffer);
                 }
+                cancel::check(token)?;
                 self.buffer.clear();
             }
         }
+        Ok(())
     }
 
     fn finish(mut self, spec: Specification) -> io::Result<Node> {
@@ -77,8 +82,9 @@ pub(crate) fn parse(
     threshold: Option<usize>,
     parallel: bool,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = pipeline.open(
         None,
         0,
@@ -98,6 +104,7 @@ pub(crate) fn parse(
     let mut at_start = true;
     let mut header = false;
     loop {
+        cancel::check(token)?;
         let chunk = match reader.fill_buf() {
             Ok(chunk) => chunk,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -108,6 +115,7 @@ pub(crate) fn parse(
         }
         let length = chunk.len();
         for mut part in chunk.split_inclusive(|&byte| byte == b'\n') {
+            cancel::check(token)?;
             if at_start && part.first() == Some(&b'>') {
                 if let Some(previous) = record.take() {
                     pipeline.push(parent, ordinal, previous.finish(spec)?)?;
@@ -135,7 +143,7 @@ pub(crate) fn parse(
                         }) {
                             return Err(invalid("invalid FASTA sequence character"));
                         }
-                        current.update(segment);
+                        current.update(segment, token)?;
                     }
                 }
             } else if part.iter().any(|&byte| byte != b'\r') {

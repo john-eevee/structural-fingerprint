@@ -192,7 +192,9 @@ The JSON manifest records the specification, root digest, and nested nodes with
 identities, kinds, digests and children. Each occurrence of a repeated FASTA ID
 is represented separately. In sequence multiset mode, the original record ID
 remains a label and matching uses the record digest. Array identities are
-zero-based decimal indices and object identities are decoded property names.
+zero-based decimal indices, except the root array of FASTA or FASTQ records,
+whose children use record or read identifiers. Object identities are UTF-8
+keys, and object keys must be unique.
 Source locations are not retained. Reading rechecks specification compatibility,
 digest lengths, node structure and recomputable container/root digests. Leaf
 content hashes are evidence supplied by the manifest; authenticating a manifest
@@ -315,6 +317,44 @@ or one uses the calling thread, which is the default. Larger counts use a
 dedicated Rayon pool for each pipeline. Parsing and index writes remain serial,
 and the worker count leaves fingerprints unchanged. FASTA's optional
 `with_parallel_hashing(true)` independently controls BLAKE3 sequence hashing.
+
+## Cancellation
+
+Attach a `CancellationToken` with `Document::with_cancellation_token` to stop a
+fingerprinting operation from another thread. Tokens are cheaply cloneable,
+sticky and idempotent; cancellation does not change successful fingerprints.
+
+```rust
+use structural_fingerprint::formats::Document;
+use structural_fingerprint::structural::Format;
+use structural_fingerprint::{CancellationToken, is_cancelled_error};
+
+let token = CancellationToken::new();
+let worker_token = token.clone();
+// Call worker_token.cancel() from another thread or a UI event.
+worker_token.cancel();
+let error = Document::from_bytes(Format::Fasta, b">a
+ACGT
+")
+    .with_cancellation_token(token)
+    .structural_digest()
+    .unwrap_err();
+assert!(is_cancelled_error(&error));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Cancellation is checked at input reads, records, batches, format slabs and
+manifest output boundaries, so a cancelled operation returns an `io::Error`
+containing `Cancelled` after at most roughly one buffer, record, batch or slab
+of work. Temporary files, spooled inputs and private SQLite indices are released
+when the error unwinds; no partial `IndexedManifest` is returned. A token
+attached to `Document` is also retained by `IndexedManifest`, so cancelling it
+causes `write` and `into_manifest` to return the cancellation error. A cancelled
+`write` checks before emitting anything when already cancelled; cancelling
+during the write may leave partial output for the caller to discard.
+
+`raw_digest_with_token` provides the same cooperative cancellation for raw byte
+hashing without changing `raw_digest` or decompressing input.
 
 ## Memory and performance
 

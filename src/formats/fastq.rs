@@ -1,3 +1,4 @@
+use crate::cancel::{self, CancellationToken};
 use crate::index_pipeline::Pipeline;
 use crate::structural::{Kind, Mode, Node, Specification, StreamHash, container, leaf};
 use crate::structural_index::{Index, Parent};
@@ -8,7 +9,12 @@ fn invalid(message: &str) -> io::Error {
 }
 
 // Read a header or separator; both are permitted to carry a complete title.
-fn title_line(reader: &mut dyn BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
+fn title_line(
+    reader: &mut dyn BufRead,
+    line: &mut Vec<u8>,
+    token: Option<&CancellationToken>,
+) -> io::Result<bool> {
+    cancel::check(token)?;
     line.clear();
     if reader.read_until(b'\n', line)? == 0 {
         return Ok(false);
@@ -22,8 +28,9 @@ fn title_line(reader: &mut dyn BufRead, line: &mut Vec<u8>) -> io::Result<bool> 
     Ok(true)
 }
 
-fn peek(reader: &mut dyn BufRead) -> io::Result<Option<u8>> {
+fn peek(reader: &mut dyn BufRead, token: Option<&CancellationToken>) -> io::Result<Option<u8>> {
     loop {
+        cancel::check(token)?;
         match reader.fill_buf() {
             Ok(chunk) => return Ok(chunk.first().copied()),
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
@@ -36,11 +43,13 @@ fn peek(reader: &mut dyn BufRead) -> io::Result<Option<u8>> {
 // A CR at the end of a buffer is held pending until the next byte arrives.
 fn stream_line(
     reader: &mut dyn BufRead,
+    token: Option<&CancellationToken>,
     mut consume: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<bool> {
     let mut seen = false;
     let mut pending_cr = false;
     loop {
+        cancel::check(token)?;
         let chunk = match reader.fill_buf() {
             Ok(chunk) => chunk,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -118,6 +127,7 @@ fn read_record(
     reader: &mut dyn BufRead,
     spec: Specification,
     header: &[u8],
+    token: Option<&CancellationToken>,
 ) -> io::Result<ReadParts> {
     let title = header
         .strip_prefix(b"@")
@@ -139,12 +149,13 @@ fn read_record(
     let mut length = 0usize;
     let mut sequence_line = false;
     loop {
-        match peek(reader)? {
+        cancel::check(token)?;
+        match peek(reader, token)? {
             Some(b'+') => break,
             None => return Err(invalid("FASTQ is missing its quality separator")),
             Some(_) => {}
         }
-        sequence_line = stream_line(reader, |bytes| {
+        sequence_line = stream_line(reader, token, |bytes| {
             if bytes.iter().any(|byte| {
                 !byte.is_ascii_alphabetic() && !matches!(byte, b'*' | b'-' | b'.' | b'?')
             }) {
@@ -161,7 +172,7 @@ fn read_record(
         return Err(invalid("FASTQ is missing its sequence line"));
     }
     let mut separator = Vec::new();
-    title_line(reader, &mut separator)?;
+    title_line(reader, &mut separator, token)?;
     if separator.len() > 1 && separator[1..] != *title.as_bytes() {
         return Err(invalid("FASTQ separator title differs from header"));
     }
@@ -170,7 +181,8 @@ fn read_record(
     quality.update(b"stemma-structural-v2\0fastq-quality\0");
     let mut remaining = length;
     loop {
-        let read = stream_line(reader, |bytes| {
+        cancel::check(token)?;
+        let read = stream_line(reader, token, |bytes| {
             if bytes.iter().any(|byte| !(33..=126).contains(byte)) {
                 return Err(invalid("invalid FASTQ quality character"));
             }
@@ -201,8 +213,9 @@ pub(crate) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = pipeline.open(
         None,
         0,
@@ -219,11 +232,12 @@ pub(crate) fn parse(
     };
     let mut ordinal = 0;
     let mut header = Vec::new();
-    while title_line(reader, &mut header)? {
+    while title_line(reader, &mut header, token)? {
+        cancel::check(token)?;
         pipeline.push(
             parent,
             ordinal,
-            read_record(reader, spec, &header)?.into_node(spec),
+            read_record(reader, spec, &header, token)?.into_node(spec),
         )?;
         ordinal += 1;
     }

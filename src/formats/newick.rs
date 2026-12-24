@@ -3,6 +3,7 @@ use super::{
     nodes::{open, optional_string, string_array},
 };
 use crate::{
+    cancel::{self, CancellationToken},
     index_pipeline::Pipeline,
     structural::{Kind, Specification},
     structural_index::{Index, Parent},
@@ -14,8 +15,9 @@ pub(super) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Array)?;
     let mut parser = Parser {
         reader,
@@ -26,6 +28,7 @@ pub(super) fn parse(
     let mut count = 0;
     parser.whitespace()?;
     while parser.peek()?.is_some() {
+        cancel::check(token)?;
         parser.subtree(root, count, 0)?;
         if parser.take()? != Some(';') {
             return Err(invalid("missing Newick terminator"));
@@ -129,6 +132,7 @@ impl<R: BufRead> Parser<'_, R> {
     }
 
     fn subtree(&mut self, parent: Parent, ordinal: usize, depth: usize) -> io::Result<()> {
+        self.pipeline.check()?;
         if depth > 128 {
             return Err(invalid("Newick nesting limit exceeded"));
         }

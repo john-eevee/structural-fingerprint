@@ -4,6 +4,7 @@
 //! hashing and indexing pipeline. Seek-based formats use temporary files for
 //! decoded streams.
 
+use crate::cancel::{self, CancellationToken};
 use crate::files::Source;
 use crate::structural::{
     DEFAULT_DISK_INDEX_THRESHOLD, Format, IndexedManifest, Manifest, Mode, Specification,
@@ -30,6 +31,7 @@ pub struct Document {
     reference: Option<Vec<u8>>,
     disk_index_threshold: usize,
     workers: usize,
+    cancellation: Option<CancellationToken>,
 }
 
 impl Document {
@@ -60,6 +62,7 @@ impl Document {
             reference: None,
             disk_index_threshold: DEFAULT_DISK_INDEX_THRESHOLD,
             workers: 0,
+            cancellation: None,
         }
     }
 
@@ -100,6 +103,27 @@ impl Document {
         self
     }
 
+    /// Attach a cancellation token checked while fingerprinting.
+    ///
+    /// ```
+    /// use structural_fingerprint::formats::Document;
+    /// use structural_fingerprint::structural::Format;
+    /// use structural_fingerprint::{CancellationToken, is_cancelled_error};
+    ///
+    /// let token = CancellationToken::new();
+    /// token.cancel();
+    /// let error = Document::from_bytes(Format::Fasta, b">a\nACGT\n")
+    ///     .with_cancellation_token(token)
+    ///     .structural_digest()
+    ///     .unwrap_err();
+    /// assert!(is_cancelled_error(&error));
+    /// ```
+    #[must_use]
+    pub fn with_cancellation_token(mut self, token: CancellationToken) -> Self {
+        self.cancellation = Some(token);
+        self
+    }
+
     /// Return a structural fingerprint.
     ///
     /// # Errors
@@ -121,53 +145,63 @@ impl Document {
     /// # Errors
     /// Returns an error for unsupported formats, invalid input or I/O failures.
     pub fn structural_indexed(self) -> io::Result<IndexedManifest> {
+        let token = self.cancellation.as_ref();
+        cancel::check(token)?;
         let spec = Specification::new(self.format, self.mode);
         spec.validate()?;
         let threshold =
             matches!(&self.source, Source::Path(_)).then_some(self.disk_index_threshold);
-        let mut reader = self.source.open()?;
+        let mut reader = self.source.open(token)?;
         let index = match self.format {
-            Format::Csv => csv_tsv::table(reader, b',', spec, threshold, self.workers)?,
-            Format::Tsv => csv_tsv::table(reader, b'\t', spec, threshold, self.workers)?,
-            Format::Npy => npy::numpy(reader, spec, threshold, self.workers)?,
-            Format::Tar => tar_zip_npz::tar(reader, spec, threshold, self.workers)?,
-            Format::Zip | Format::Npz => tar_zip_npz::zip(reader, spec, threshold, self.workers)?,
-            Format::Vcf | Format::Bcf => vcf_bcf::variants(reader, spec, threshold, self.workers)?,
+            Format::Csv => csv_tsv::table(reader, b',', spec, threshold, self.workers, token)?,
+            Format::Tsv => csv_tsv::table(reader, b'\t', spec, threshold, self.workers, token)?,
+            Format::Npy => npy::numpy(reader, spec, threshold, self.workers, token)?,
+            Format::Tar => tar_zip_npz::tar(reader, spec, threshold, self.workers, token)?,
+            Format::Zip | Format::Npz => {
+                tar_zip_npz::zip(reader, spec, threshold, self.workers, token)?
+            }
+            Format::Vcf | Format::Bcf => {
+                vcf_bcf::variants(reader, spec, threshold, self.workers, token)?
+            }
             Format::Sam | Format::Bam | Format::Cram => sam_bam_cram::alignments(
                 reader,
                 spec,
                 threshold,
                 self.workers,
                 self.reference.as_deref(),
+                token,
             )?,
-            Format::Embl => embl::embl(reader, spec, threshold, self.workers)?,
+            Format::Embl => embl::embl(reader, spec, threshold, self.workers, token)?,
             Format::Bed | Format::Gff3 | Format::Gtf => {
-                bed_gff3_gtf::annotation(reader, spec, threshold, self.workers)?
+                bed_gff3_gtf::annotation(reader, spec, threshold, self.workers, token)?
             }
-            Format::Genbank => genbank::genbank(reader, spec, threshold, self.workers)?,
-            Format::Newick => newick::parse(reader, spec, threshold, self.workers)?,
-            Format::MatrixMarket => matrix_market::parse(reader, spec, threshold, self.workers)?,
-            Format::Sqlite => sqlite::parse(reader, spec, threshold, self.workers)?,
+            Format::Genbank => genbank::genbank(reader, spec, threshold, self.workers, token)?,
+            Format::Newick => newick::parse(reader, spec, threshold, self.workers, token)?,
+            Format::MatrixMarket => {
+                matrix_market::parse(reader, spec, threshold, self.workers, token)?
+            }
+            Format::Sqlite => sqlite::parse(reader, spec, threshold, self.workers, token)?,
             Format::Arrow | Format::Parquet => {
-                arrow_parquet::columnar(reader, spec, threshold, self.workers)?
+                arrow_parquet::columnar(reader, spec, threshold, self.workers, token)?
             }
             Format::Xml | Format::GraphMl => {
-                xml_graphml::parse(reader, spec, threshold, self.workers)?
+                xml_graphml::parse(reader, spec, threshold, self.workers, token)?
             }
-            Format::Hdf5 => hdf5_netcdf::hdf5(reader, spec, threshold, self.workers)?,
-            Format::Netcdf => hdf5_netcdf::netcdf(reader, spec, threshold, self.workers)?,
-            Format::Toml => self::toml::parse(reader, spec, threshold, self.workers)?,
-            Format::JsonLines => json::parse_lines(reader, spec, threshold, self.workers)?,
-            Format::Yaml => yaml::parse(reader, spec, threshold, self.workers)?,
+            Format::Hdf5 => hdf5_netcdf::hdf5(reader, spec, threshold, self.workers, token)?,
+            Format::Netcdf => hdf5_netcdf::netcdf(reader, spec, threshold, self.workers, token)?,
+            Format::Toml => self::toml::parse(reader, spec, threshold, self.workers, token)?,
+            Format::JsonLines => json::parse_lines(reader, spec, threshold, self.workers, token)?,
+            Format::Yaml => yaml::parse(reader, spec, threshold, self.workers, token)?,
             Format::Fasta => fasta::parse(
                 reader.as_mut(),
                 spec,
                 threshold,
                 self.parallel_hashing,
                 self.workers,
+                token,
             )?,
-            Format::Fastq => fastq::parse(reader.as_mut(), spec, threshold, self.workers)?,
-            Format::Json => json::parse(reader.as_mut(), spec, threshold, self.workers)?,
+            Format::Fastq => fastq::parse(reader.as_mut(), spec, threshold, self.workers, token)?,
+            Format::Json => json::parse(reader.as_mut(), spec, threshold, self.workers, token)?,
         };
         index.complete()
     }

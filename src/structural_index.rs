@@ -1,6 +1,7 @@
 //! Adaptive storage for structural nodes, shared by format parsers.
 
 use crate::aggregation::Aggregate;
+use crate::cancel::{self, CancellationToken};
 use crate::model::{
     Entry, Format, Kind, Manifest, Node, Specification, child_entry, fingerprint_root,
 };
@@ -61,6 +62,7 @@ impl IndexedManifest {
     /// # Errors
     /// Returns backing index or output errors.
     pub fn write(&self, mut writer: impl io::Write) -> io::Result<()> {
+        self.index.check()?;
         writer.write_all(b"{\"specification\":")?;
         serde_json::to_writer(&mut writer, &self.specification)?;
         writer.write_all(b",\"root_digest\":")?;
@@ -95,19 +97,21 @@ impl PreparedTree {
         parent_kind: Kind,
         ordinal: usize,
         mut node: Node,
-    ) -> Self {
+        token: Option<&CancellationToken>,
+    ) -> io::Result<Self> {
+        cancel::check(token)?;
         let entry = child_entry(spec, parent_kind, ordinal, &node);
-        let children = std::mem::take(&mut node.children)
-            .into_iter()
-            .enumerate()
-            .map(|(index, child)| Self::new(spec, node.kind, index, child))
-            .collect();
-        Self {
+        let mut children = Vec::new();
+        for (index, child) in std::mem::take(&mut node.children).into_iter().enumerate() {
+            cancel::check(token)?;
+            children.push(Self::new(spec, node.kind, index, child, token)?);
+        }
+        Ok(Self {
             ordinal,
             node,
             entry,
             children,
-        }
+        })
     }
 }
 
@@ -483,16 +487,26 @@ pub(crate) struct Index {
     threshold: Option<usize>,
     next_id: Id,
     storage: Box<dyn IndexStorage>,
+    token: Option<CancellationToken>,
 }
 
 impl Index {
-    pub(crate) fn new(spec: Specification, threshold: Option<usize>) -> Self {
+    pub(crate) fn new(
+        spec: Specification,
+        threshold: Option<usize>,
+        token: Option<CancellationToken>,
+    ) -> Self {
         Self {
             spec,
             threshold,
             next_id: 0,
             storage: Box::new(Memory::default()),
+            token,
         }
+    }
+
+    pub(crate) fn check(&self) -> io::Result<()> {
+        cancel::check(self.token.as_ref())
     }
 
     pub(crate) fn is_disk_backed(&self) -> bool {
@@ -518,6 +532,7 @@ impl Index {
         ordinal: usize,
         node: Node,
     ) -> io::Result<Id> {
+        self.check()?;
         let value = parent
             .filter(|_| !node.digest.is_empty())
             .map(|parent| child_entry(self.spec, parent.kind, ordinal, &node));
@@ -531,6 +546,7 @@ impl Index {
         node: Node,
         value: Option<Entry>,
     ) -> io::Result<Id> {
+        self.check()?;
         if !node.children.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -587,6 +603,7 @@ impl Index {
         ordinal: usize,
         identity: &str,
     ) -> io::Result<()> {
+        self.check()?;
         let mut aggregate = Aggregate::new();
         self.storage.entries(id, &mut |entry| {
             aggregate.push(entry);
@@ -613,6 +630,7 @@ impl Index {
         id: Id,
         identity: &str,
     ) -> io::Result<()> {
+        self.check()?;
         if !parent.kind.unique_child_identities() || !self.node(id)?.digest.is_empty() {
             return Err(io::Error::other(
                 "rename requires an unfinished object child",
@@ -647,6 +665,7 @@ impl Index {
         identity: &str,
         depth: usize,
     ) -> io::Result<Id> {
+        self.check()?;
         if depth > 512 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -679,7 +698,9 @@ impl Index {
     }
 
     pub(crate) fn complete(self) -> io::Result<IndexedManifest> {
+        self.check()?;
         self.storage.commit()?;
+        self.check()?;
         let specification = self.spec;
         let root = self.node(0)?;
         if root.digest.is_empty() {
@@ -707,6 +728,7 @@ impl Index {
     }
 
     pub(crate) fn materialize(&self, id: Id) -> io::Result<Node> {
+        self.check()?;
         let mut node = self.node(id)?;
         self.children(id, node.kind, |child| {
             node.children.push(self.materialize(child)?);
@@ -716,10 +738,12 @@ impl Index {
     }
 
     pub(crate) fn write_node(&self, id: Id, writer: &mut dyn io::Write) -> io::Result<()> {
+        self.check()?;
         self.write_node_data(id, &self.node(id)?, writer)
     }
 
     fn write_node_data(&self, id: Id, node: &Node, writer: &mut dyn io::Write) -> io::Result<()> {
+        self.check()?;
         writer.write_all(b"{\"identity\":")?;
         serde_json::to_writer(&mut *writer, &node.identity)?;
         writer.write_all(b",\"kind\":")?;

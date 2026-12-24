@@ -2,6 +2,7 @@
 
 use crate::aggregation::container_digest;
 pub(crate) use crate::aggregation::{container, leaf};
+use crate::cancel::{self, CancellationToken};
 pub(crate) use crate::framing::{StreamHash, hex_digest};
 pub use crate::model::{
     Change, ChangeKind, Format, Kind, Manifest, Mode, Node, PathComponent, Specification,
@@ -78,10 +79,29 @@ impl Manifest {
 ///
 /// # Errors
 /// Returns input read errors.
-pub fn raw_digest(mut reader: impl Read) -> io::Result<Vec<u8>> {
+pub fn raw_digest(reader: impl Read) -> io::Result<Vec<u8>> {
+    raw_digest_inner(reader, None)
+}
+
+/// Hash exact bytes with BLAKE3 while observing a cancellation token.
+///
+/// Unlike structural fingerprinting, this does not decompress gzip or validate
+/// a format.
+///
+/// # Errors
+/// Returns input read errors or a cancellation error when the token is cancelled.
+pub fn raw_digest_with_token(reader: impl Read, token: &CancellationToken) -> io::Result<Vec<u8>> {
+    raw_digest_inner(reader, Some(token))
+}
+
+fn raw_digest_inner(
+    mut reader: impl Read,
+    token: Option<&CancellationToken>,
+) -> io::Result<Vec<u8>> {
     let mut hash = StreamHash::new();
     let mut buffer = [0; 8192];
     loop {
+        cancel::check(token)?;
         match reader.read(&mut buffer) {
             Ok(0) => return Ok(hash.finish()),
             Ok(n) => hash.update(&buffer[..n]),

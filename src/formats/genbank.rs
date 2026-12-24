@@ -3,6 +3,7 @@ use super::{
     nodes::{array, boolean, null, object, open, optional_string, string, string_array},
 };
 use crate::{
+    cancel::{self, CancellationToken},
     index_pipeline::Pipeline,
     structural::{Kind, Node, Specification, leaf},
     structural_index::Index,
@@ -15,12 +16,20 @@ pub(super) fn genbank(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Array)?;
     let mut count = 0;
     for record in gb_io::reader::SeqReader::new(reader) {
-        let record = record.map_err(|err| invalid(err.to_string()))?;
+        cancel::check(token)?;
+        let record = match record {
+            Ok(record) => record,
+            Err(error) => {
+                cancel::check(token)?;
+                return Err(invalid(error.to_string()));
+            }
+        };
         let digest = blake3::hash(&record.seq).to_hex();
         let node = object(
             spec,

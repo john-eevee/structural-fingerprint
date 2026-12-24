@@ -3,6 +3,7 @@ use super::{
     nodes::{open, string, string_array},
 };
 use crate::{
+    cancel::{self, CancellationToken},
     index_pipeline::Pipeline,
     structural::{Kind, Specification, hex_digest},
     structural_index::Index,
@@ -18,7 +19,9 @@ pub(super) fn parse(
     spec: Specification,
     threshold: Option<usize>,
     workers: usize,
+    token: Option<&CancellationToken>,
 ) -> io::Result<Index> {
+    cancel::check(token)?;
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Err(invalid("missing Matrix Market header"));
@@ -75,7 +78,7 @@ pub(super) fn parse(
     if header[2] == "array" && header[3] == "pattern" {
         return Err(invalid("pattern arrays are unsupported"));
     }
-    let mut pipeline = Pipeline::new(spec, threshold, workers);
+    let mut pipeline = Pipeline::new(spec, threshold, workers, token);
     let root = open(&mut pipeline, None, 0, "", Kind::Object)?;
     let kind = if header[2] == "coordinate" {
         Kind::Multiset
@@ -84,6 +87,7 @@ pub(super) fn parse(
     };
     let entries = open(&mut pipeline, Some(root), 1, "entries", kind)?;
     for ordinal in 0..count {
+        cancel::check(token)?;
         let mut entry = Vec::new();
         if header[2] == "coordinate" {
             let row: u64 = tokens
