@@ -3,7 +3,8 @@
 use crate::aggregation::container_digest;
 pub(crate) use crate::aggregation::{container, leaf};
 use crate::cancel::{self, CancellationToken};
-pub(crate) use crate::framing::{StreamHash, hex_digest};
+pub(crate) use crate::framing::StreamHash;
+pub use crate::framing::hex_digest;
 pub use crate::model::{
     Change, ChangeKind, Format, Kind, Manifest, Mode, Node, PathComponent, Specification,
 };

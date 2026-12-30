@@ -47,7 +47,9 @@ pub(crate) fn framed_hash<'a>(tag: &[u8], fields: impl IntoIterator<Item = &'a [
     hash.finish()
 }
 
-pub(crate) fn hex_digest(digest: &[u8]) -> String {
+/// Encode digest bytes as lowercase hexadecimal.
+#[must_use]
+pub fn hex_digest(digest: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut result = String::with_capacity(digest.len() * 2);
     for byte in digest {

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::io;
 
 /// Artifact format.
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Format {
     /// FASTA sequence records.
@@ -40,6 +41,7 @@ pub enum Format {
     /// XML document.
     Xml,
     /// `GraphML` document.
+    #[cfg_attr(feature = "cli", value(name = "graphml"))]
     GraphMl,
     /// Newick tree.
     Newick,
@@ -114,6 +116,7 @@ impl Format {
 }
 
 /// Equivalence and ordering policy for structural fingerprints.
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     /// Preserve format-defined ordering.
@@ -300,7 +303,7 @@ impl Manifest {
 }
 
 /// A comparison result for a structural unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ChangeKind {
     /// Present only in the new artifact.
     Added,
@@ -313,7 +316,7 @@ pub enum ChangeKind {
 }
 
 /// A path component. Occurrences disambiguate repeated record or sequence identities.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PathComponent {
     /// Identity within the parent (hexadecimal record digest in content multiset modes).
     pub identity: String,
@@ -324,7 +327,7 @@ pub struct PathComponent {
 }
 
 /// A structural difference or matching unit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Change {
     /// Path of the affected unit (empty for the root).
     pub path: Vec<PathComponent>,

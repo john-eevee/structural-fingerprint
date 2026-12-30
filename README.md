@@ -33,7 +33,33 @@ manifest using native, streaming parsers and BLAKE3:
   `with_cancellation_token`; cancelled work returns an `io::Error` containing
   `Cancelled` and releases temporary files and indexes.
 
-## Quick start
+## Command line
+
+Build the CLI with `cargo build --locked --release --bin structural-fingerprint`
+or download a Linux archive from [Releases](https://github.com/john-eevee/structural-fingerprint/releases).
+The binary is in `target/release` when built locally. Examples with the binary on your PATH:
+
+```sh
+structural-fingerprint digest --format fasta --mode order-independent reads.fa.gz
+structural-fingerprint raw reads.fa.gz
+printf '{"a":1}\n' | structural-fingerprint manifest --format json - > before.json
+structural-fingerprint manifest -f json data.json > after.json
+structural-fingerprint compare before.json after.json
+```
+
+Both digest commands print one lowercase BLAKE3 hex string. `raw` includes
+compression bytes. `digest` and `manifest` accept the 31 formats listed by
+`digest --help`, default to structural mode and decode gzip automatically.
+Use `--reference-fasta reference.fa` for CRAM inputs requiring a reference.
+Use `-` for standard input with `raw`, `digest` or `manifest`.
+
+`compare` validates both manifests and requires matching specifications.
+It prints a JSON array of changes including reordered records, with paths
+and occurrence numbers for duplicates. Exit status is 0 for equality, 1
+for differences and 2 for invalid usage, input or I/O errors. Comparison
+loads both manifests into memory.
+
+## Rust quick start
 
 ```rust
 use structural_fingerprint::formats::Document;
