@@ -2,7 +2,7 @@ import Std
 
 set_option autoImplicit false
 
-namespace Stemma.Fingerprint
+namespace Viinovi.Fingerprint
 
 abbrev Byte := BitVec 8
 abbrev Bytes := List Byte
@@ -114,7 +114,7 @@ theorem encodeFields_injective (xs ys : List Bytes)
 /-- The ASCII tag bytes and literal NUL used by the version-two encoding. -/
 def bytes (s : String) : Bytes := s.toUTF8.data.toList.map UInt8.toBitVec
 
-def domainPrefix : Bytes := bytes "stemma-structural-v2" ++ [0]
+def domainPrefix : Bytes := bytes "viinovi-structural-v2" ++ [0]
 
 def frame (tag : Bytes) (fields : List Bytes) : Bytes := domainPrefix ++ encodeFields (tag :: fields)
 
@@ -1517,7 +1517,7 @@ theorem ReadWitness.entry_binding {H : Hash} (bound : BoundedHash H) {a b : Read
     (h : a.entry = b.entry) : a = b := by
   have da : a.digest.length < 2^64 := bound _
   have db : b.digest.length < 2^64 := bound _
-  have sameDigest := (Stemma.Fingerprint.entry_binding collision
+  have sameDigest := (Viinovi.Fingerprint.entry_binding collision
     (valid_two_fields (by decide) da da) (valid_two_fields (by decide) db db)
     (by simp [transcript]) (by simp [transcript]) (congrArg Prod.snd h)).1
   have sameTrie := (container_binding collision (a.container_valid bound) (b.container_valid bound)
@@ -1795,16 +1795,16 @@ example : Trie.build 4 [([0, 0], [1]), ([0, 0], [1]), ([0, 1], [2])] = some
 example : Trie.build 3 [([0], [1]), ([128], [2])] = some
     (Trie.branch 0 (Trie.bucket [0] [[1]]) (Trie.bucket [128] [[2]])) := by decide
 
-end Stemma.Fingerprint
+end Viinovi.Fingerprint
 
 -- Audit the principal theorems. Only standard Lean logical axioms may appear.
-#print axioms Stemma.Fingerprint.encodeFields_injective
-#print axioms Stemma.Fingerprint.Trie.canonicalStreamingTrie_total
-#print axioms Stemma.Fingerprint.Trie.reduceBuckets_digest
-#print axioms Stemma.Fingerprint.Trie.canonicalStreamingTrie_binding
-#print axioms Stemma.Fingerprint.sequenceFingerprint_eq_iff_perm
-#print axioms Stemma.Fingerprint.readMultisetFingerprint_eq_iff_pairPerm
-#print axioms Stemma.Fingerprint.sequenceFingerprint_collision
-#print axioms Stemma.Fingerprint.readMultisetFingerprint_collision
-#print axioms Stemma.Fingerprint.sorted_scan_eq
-#print axioms Stemma.Fingerprint.ordered_batch_map
+#print axioms Viinovi.Fingerprint.encodeFields_injective
+#print axioms Viinovi.Fingerprint.Trie.canonicalStreamingTrie_total
+#print axioms Viinovi.Fingerprint.Trie.reduceBuckets_digest
+#print axioms Viinovi.Fingerprint.Trie.canonicalStreamingTrie_binding
+#print axioms Viinovi.Fingerprint.sequenceFingerprint_eq_iff_perm
+#print axioms Viinovi.Fingerprint.readMultisetFingerprint_eq_iff_pairPerm
+#print axioms Viinovi.Fingerprint.sequenceFingerprint_collision
+#print axioms Viinovi.Fingerprint.readMultisetFingerprint_collision
+#print axioms Viinovi.Fingerprint.sorted_scan_eq
+#print axioms Viinovi.Fingerprint.ordered_batch_map

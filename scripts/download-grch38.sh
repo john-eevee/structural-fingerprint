@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run inside the stemma-genome Conda environment.
+# Run inside the viinovi-genome Conda environment.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 dir="$root/data/grch38"
 name=GCF_000001405.40_GRCh38.p14_genomic.fna.gz

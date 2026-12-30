@@ -125,14 +125,14 @@ An illustrative CLI appears on the project page, but it is **not final and not
 implemented**; none of these commands exist yet:
 
 ```sh
-stemma run experiment.pkl
-stemma verify experiment.pkl
-stemma inspect artifact
-stemma trace artifact
-stemma audit experiment
-stemma fork experiment
-stemma lineage experiment
-stemma export experiment
+viinovi run experiment.pkl
+viinovi verify experiment.pkl
+viinovi inspect artifact
+viinovi trace artifact
+viinovi audit experiment
+viinovi fork experiment
+viinovi lineage experiment
+viinovi export experiment
 ```
 
 ## Exploratory research

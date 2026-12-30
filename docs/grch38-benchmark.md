@@ -7,7 +7,7 @@ Allow about 1 GB for the download. The benchmark reads the gzip file directly.
 
 ```bash
 conda env create -f scripts/genome-environment.yml
-conda run -n stemma-genome bash scripts/download-grch38.sh
+conda run -n viinovi-genome bash scripts/download-grch38.sh
 bash scripts/benchmark-grch38.sh
 ```
 

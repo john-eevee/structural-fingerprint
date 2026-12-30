@@ -334,7 +334,7 @@ fn structural_encoding_matches_independent_blake3_vector() {
     }
     assert_eq!(
         hex,
-        "10beb03ff99cc3b8f024b3509ef09ed44f44062e6980cacc1e5457d0b0f1b556"
+        "fcd3aeee2b9c496ce12d3d49123edcbe0e27bf1000a2b1b0f9befc9004f84a61"
     );
 }
 

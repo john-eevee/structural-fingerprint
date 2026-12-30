@@ -424,8 +424,8 @@ fn yaml_aliases_and_complex_keys_are_native_and_order_independent() {
 
 #[test]
 fn toml_statement_parsing_preserves_table_semantics() {
-    let first = b"title = \"hello\"\n[project]\nname = 'stemma'\n[project.details]\nitems = [\n  1, # comment\n  2,\n]\n[[project.records]]\nname='a'\n[[project.records]]\nname='b'\n";
-    let second = b"title='hello'\n[project]\nname='stemma'\ndetails.items=[1,2]\n[[project.records]]\nname='a'\n[[project.records]]\nname='b'\n";
+    let first = b"title = \"hello\"\n[project]\nname = 'viinovi'\n[project.details]\nitems = [\n  1, # comment\n  2,\n]\n[[project.records]]\nname='a'\n[[project.records]]\nname='b'\n";
+    let second = b"title='hello'\n[project]\nname='viinovi'\ndetails.items=[1,2]\n[[project.records]]\nname='a'\n[[project.records]]\nname='b'\n";
     assert_eq!(digest(Format::Toml, first), digest(Format::Toml, second));
     assert_eq!(
         digest(Format::Toml, b"a.b=1\n[a.c]\nd=2\n"),

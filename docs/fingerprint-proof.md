@@ -103,7 +103,7 @@ proof.
 
 ## 2. Unambiguous hash framing
 
-Let $P$ be the literal streaming domain prefix `stemma-structural-v2\0`, with a
+Let $P$ be the literal streaming domain prefix `viinovi-structural-v2\0`, with a
 NUL rather than the two characters `\` and `0`. Let $L(x)$ concatenate an
 unsigned 64-bit big-endian byte length and the string $x$:
 
