@@ -145,7 +145,7 @@ fn read_record(
     }
 
     let mut sequence = StreamHash::new();
-    sequence.update(b"stemma-structural-v2\0fastq-sequence\0");
+    sequence.update(b"viinovi-structural-v2\0fastq-sequence\0");
     let mut length = 0usize;
     let mut sequence_line = false;
     loop {
@@ -178,7 +178,7 @@ fn read_record(
     }
 
     let mut quality = StreamHash::new();
-    quality.update(b"stemma-structural-v2\0fastq-quality\0");
+    quality.update(b"viinovi-structural-v2\0fastq-quality\0");
     let mut remaining = length;
     loop {
         cancel::check(token)?;

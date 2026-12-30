@@ -1,4 +1,4 @@
-name: stemma-genome
+name: viinovi-genome
 channels:
   - conda-forge
   - nodefaults

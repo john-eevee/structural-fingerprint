@@ -165,7 +165,7 @@ Common leading bits are compressed. The left and right subtrees contain the
 entries with respective zero and one bits at the branching position. `n` is
 the total child count, including duplicate entries.
 
-**Compatibility warning.** This is the Stemma compressed binary trie encoding,
+**Compatibility warning.** This is the viinovi compressed binary trie encoding,
 with length-prefixed domain separation and identity routing. External Merkle
 root tools using pairwise concatenation, different leaf representations or
 other routing rules produce different results. Intermediate trie branches are
@@ -235,6 +235,11 @@ final short slice if present. Empty input yields an empty chunk array.
 
 ### 4.1 Sequences and JSON
 
+The FASTA and FASTQ streaming domain prefix is part of the fingerprint
+format. The rename to `viinovi-structural-v2` changes the digest even for
+identical input and profile settings. Regenerate fingerprints produced
+with the previous prefix before comparing results.
+
 #### FASTA (`fasta`)
 
 The root is `Kind::Array` (format tag `fasta`), whose children are `Kind::Record` leaves in source
@@ -244,7 +249,7 @@ with all CR/LF bytes removed. They remain case-sensitive and must consist of
 ASCII letters or `*`, `-`, `.`, `?`.
 
 ```text
-S = H("stemma-structural-v2\0fasta-sequence\0" || sequence_bytes)
+S = H("viinovi-structural-v2\0fasta-sequence\0" || sequence_bytes)
 record_digest = F("record", full_header_bytes, S)
 sequence_multiset_record_digest = F("record", S)
 ```
@@ -263,8 +268,8 @@ in order, omitting `header` in `ReadMultiset`.
 
 ```text
 header   = F("fastq-header", full_title_bytes)
-sequence = F("fastq-sequence", H("stemma-structural-v2\0fastq-sequence\0" || sequence_bytes))
-quality  = F("fastq-quality", H("stemma-structural-v2\0fastq-quality\0" || quality_bytes))
+sequence = F("fastq-sequence", H("viinovi-structural-v2\0fastq-sequence\0" || sequence_bytes))
+quality  = F("fastq-quality", H("viinovi-structural-v2\0fastq-quality\0" || quality_bytes))
 ```
 
 Sequence and quality wrapping is ignored. The `+` title is allowed to repeat

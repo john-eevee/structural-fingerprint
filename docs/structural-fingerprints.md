@@ -157,12 +157,12 @@ byte-level definitions for every tag; the main rules are:
   one binary payload field.
 - A FASTA record frames the header bytes and sequence hash, or only the sequence
   hash in sequence multiset mode. Sequence hashing streams the domain prefix
-  `stemma-structural-v2\0fasta-sequence\0` followed by normalized sequence bytes.
+  `viinovi-structural-v2\0fasta-sequence\0` followed by normalized sequence bytes.
 - A FASTQ read is a `fastq-read` container with header (except in
   `ReadMultiset`), sequence and quality children in that order. Its sequence and
   quality leaf hashes frame incremental hashes prefixed with
-  `stemma-structural-v2\0fastq-sequence\0` or
-  `stemma-structural-v2\0fastq-quality\0`.
+  `viinovi-structural-v2\0fastq-sequence\0` or
+  `viinovi-structural-v2\0fastq-quality\0`.
 - A child entry frames its identity and child digest under `entry`. Content
   multiset modes use the binary record or read digest as the identity field.
 - Merkle aggregation routes entries by a compressed binary trie. Identity-routed

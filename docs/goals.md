@@ -1,6 +1,6 @@
 # Goals
 
-Stemma is a computational experiment workbench: a tool for reproducible
+viinovi is a computational experiment workbench: a tool for reproducible
 computational experiments, organised around experiment ancestry. Its former
 working title was "Reproducible Computational Experiment Workbench".
 
@@ -8,13 +8,8 @@ working title was "Reproducible Computational Experiment Workbench".
 
 Can you tell whether two results belong together before spending hours
 computing the next one? Can you explain a difference months later, when you
-have forgotten what changed? Stemma is being designed around those two
+have forgotten what changed? viinovi is being designed around those two
 questions.
-
-The name comes from a _stemma codicum_: the genealogical tree of manuscripts
-used in textual scholarship to localise differences between versions — an
-analogue for experiment lineage, forks, baseline divergence and execution
-evidence.
 
 ## Core aims
 

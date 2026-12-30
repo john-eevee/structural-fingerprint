@@ -1,6 +1,6 @@
 # structural-fingerprint
 
-**A stemma for computational artifacts.** Structural, format-aware BLAKE3
+**Structural fingerprints for viinovi.** Format-aware BLAKE3
 fingerprints, Merkle manifests and change comparison for experiments and data.
 
 ## What it does
