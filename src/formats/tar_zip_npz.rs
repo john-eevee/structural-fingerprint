@@ -62,7 +62,7 @@ pub(super) fn zip(
     for ordinal in 0..archive.len() {
         cancel::check(token)?;
         let member = archive.by_index(ordinal).map_err(invalid)?;
-        let name = member.name().to_owned();
+        let name = member.name().map_err(invalid)?.into_owned();
         if spec.format == Format::Npz {
             if !name.ends_with(".npy") {
                 return Err(invalid("NPZ requires unique .npy members"));

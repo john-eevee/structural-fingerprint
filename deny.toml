@@ -36,6 +36,18 @@ confidence-threshold = 0.8
 # back to `warn` or `deny` if you would rather prune the list as the tree grows.
 unused-allowed-license = "allow"
 
+# Limit these exceptions to the reviewed transitive dependencies and versions.
+# CRAM decoding uses libbz2-rs-sys, and Arrow's ahash uses tiny-keccak at build time.
+[[licenses.exceptions]]
+name = "libbz2-rs-sys"
+version = "=0.2.8"
+allow = ["bzip2-1.0.6"]
+
+[[licenses.exceptions]]
+name = "tiny-keccak"
+version = "=2.0.2"
+allow = ["CC0-1.0"]
+
 [licenses.private]
 # This repository is `publish = false`, so its own crate has no licence yet.
 # Ignoring unpublished crates keeps `mise run deny` useful out of the box.
