@@ -2,6 +2,7 @@
 # shared store, and git treats that symlink as a file, so the pattern has no
 # trailing slash on purpose: `/target/` would not match the symlink.
 /target
+/dist/
 
 # Per-developer overrides, never committed.
 /mise.local.toml

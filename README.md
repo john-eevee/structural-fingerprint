@@ -59,6 +59,18 @@ and occurrence numbers for duplicates. Exit status is 0 for equality, 1
 for differences and 2 for invalid usage, input or I/O errors. Comparison
 loads both manifests into memory.
 
+### Linux releases
+
+Each `v<version>` tag matching the crate version runs CI and publishes a
+Linux x86-64 archive with its SHA-256 checksum. Download the archive and
+`SHA256SUMS` from the same release, then verify before extracting.
+
+```sh
+sha256sum --check SHA256SUMS
+tar -xzf structural-fingerprint-v0.1.0-linux-x86_64.tar.gz
+./structural-fingerprint-v0.1.0-linux-x86_64/structural-fingerprint --version
+```
+
 ## Rust quick start
 
 ```rust
