@@ -15,8 +15,7 @@ const PARALLEL_CHUNK: usize = 1024 * 1024;
 
 impl Record {
     fn new(parallel: bool) -> Self {
-        let mut sequence = StreamHash::new();
-        sequence.update(b"viinovi-structural-v2\0fasta-sequence\0");
+        let sequence = StreamHash::new_streaming(b"fasta-sequence\0");
         Self {
             header: Vec::new(),
             sequence,

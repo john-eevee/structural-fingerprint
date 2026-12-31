@@ -144,8 +144,7 @@ fn read_record(
         return Err(invalid("invalid control character in FASTQ header"));
     }
 
-    let mut sequence = StreamHash::new();
-    sequence.update(b"viinovi-structural-v2\0fastq-sequence\0");
+    let mut sequence = StreamHash::new_streaming(b"fastq-sequence\0");
     let mut length = 0usize;
     let mut sequence_line = false;
     loop {
@@ -177,8 +176,7 @@ fn read_record(
         return Err(invalid("FASTQ separator title differs from header"));
     }
 
-    let mut quality = StreamHash::new();
-    quality.update(b"viinovi-structural-v2\0fastq-quality\0");
+    let mut quality = StreamHash::new_streaming(b"fastq-quality\0");
     let mut remaining = length;
     loop {
         cancel::check(token)?;
